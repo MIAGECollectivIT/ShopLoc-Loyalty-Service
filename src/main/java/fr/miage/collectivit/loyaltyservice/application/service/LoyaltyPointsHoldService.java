@@ -6,12 +6,15 @@ import fr.miage.collectivit.loyaltyservice.domain.exception.InvalidGiftException
 import fr.miage.collectivit.loyaltyservice.domain.exception.PriorPurchaseRequiredException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.UserNotVfpException;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
+import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransaction;
+import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserPointsAccount;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserVfpStatus;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserVfpPersistencePort;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.kafka.dto.OrderPaidKafkaEvent;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.CreateLoyaltyHoldRequest;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.CreateLoyaltyHoldRequest.HoldItemRequest;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.LoyaltyHoldResponse;
@@ -49,9 +52,16 @@ import org.springframework.transaction.annotation.Transactional;
   "PMD.LawOfDemeter",
   "PMD.ExcessiveImports",
   "PMD.CouplingBetweenObjects",
-  "PMD.AvoidInstantiatingObjectsInLoops"
+  "PMD.AvoidInstantiatingObjectsInLoops",
+  "PMD.GodClass",
+  "PMD.TooManyMethods",
+  "PMD.CyclomaticComplexity",
+  "PMD.NPathComplexity"
 })
 public class LoyaltyPointsHoldService {
+
+  private static final String SOURCE_TYPE_CLICK_COLLECT_GIFT = "GIFT_REDEEM_CLICK_AND_COLLECT";
+  private static final String GIFT_TX_SUFFIX = "-GIFT";
 
   private final LoyaltyGiftPersistencePort loyaltyGiftPersistencePort;
   private final UserPointsPersistencePort userPointsPersistencePort;
@@ -199,6 +209,146 @@ public class LoyaltyPointsHoldService {
     if (log.isInfoEnabled()) {
       log.info("Released loyalty hold for order={}", hold.getOrderReference());
     }
+  }
+
+  @Transactional
+  public void commitHold(OrderPaidKafkaEvent event) {
+    if (event == null || event.orderReference() == null || event.orderReference().isBlank()) {
+      return;
+    }
+    String orderRef = event.orderReference().trim();
+    String txRef = orderRef + GIFT_TX_SUFFIX;
+    if (userPointsPersistencePort.existsTransactionByReference(txRef)) {
+      return;
+    }
+
+    Optional<LoyaltyPointsHoldJpaEntity> optHold =
+        holdRepository.findByOrderReferenceForUpdate(orderRef);
+
+    if (optHold.isPresent()) {
+      LoyaltyPointsHoldJpaEntity hold = optHold.get();
+      if (hold.getStatus() == HoldStatus.COMMITTED) {
+        return;
+      }
+      if (hold.getStatus() == HoldStatus.ACTIVE) {
+        debitAndRecordTransaction(
+            hold.getUserId(),
+            hold.getTotalPoints(),
+            txRef,
+            orderRef,
+            resolveHoldStoreUid(hold),
+            buildHoldDescription(orderRef, hold));
+        hold.setStatus(HoldStatus.COMMITTED);
+        hold.setUpdatedAt(Instant.now());
+        holdRepository.save(hold);
+        return;
+      }
+    }
+
+    // Fallback when hold expired or is absent at payment time
+    int fallbackPoints = event.totalPointsCost() != null ? event.totalPointsCost() : 0;
+    if (fallbackPoints <= 0 || event.customerId() == null || event.customerId().isBlank()) {
+      return;
+    }
+    if (log.isWarnEnabled()) {
+      log.warn(
+          "No active hold found for paid order={}; applying direct points debit fallback ({} pts)",
+          orderRef,
+          fallbackPoints);
+    }
+    BigDecimal pointsToDebit = BigDecimal.valueOf(fallbackPoints).setScale(1, RoundingMode.HALF_UP);
+    UUID storeUid =
+        event.gifts() != null && !event.gifts().isEmpty() ? event.gifts().get(0).storeUid() : null;
+    debitAndRecordTransaction(
+        event.customerId().trim(),
+        pointsToDebit,
+        txRef,
+        orderRef,
+        storeUid,
+        "Gift redemption Click & Collect " + orderRef);
+  }
+
+  private void debitAndRecordTransaction(
+      String userId,
+      BigDecimal pointsToDebit,
+      String txRef,
+      String orderRef,
+      UUID storeUid,
+      String description) {
+    UserPointsAccount account =
+        userPointsPersistencePort
+            .findAccountByUserIdForUpdate(userId)
+            .orElseThrow(
+                () ->
+                    new InsufficientLoyaltyPointsException(
+                        "Insufficient loyalty points: no active account for user " + userId));
+
+    if (account.balance().compareTo(pointsToDebit) < 0) {
+      throw new InsufficientLoyaltyPointsException(
+          String.format(
+              Locale.ROOT,
+              "Insufficient loyalty points for order %s: available %.1f pts, required %.1f pts.",
+              orderRef,
+              account.balance(),
+              pointsToDebit));
+    }
+
+    Instant now = Instant.now();
+    BigDecimal newBalance =
+        account.balance().subtract(pointsToDebit).setScale(1, RoundingMode.HALF_UP);
+    UserPointsAccount updatedAccount =
+        new UserPointsAccount(
+            account.id(),
+            account.userId(),
+            account.clientCode(),
+            newBalance,
+            account.createdAt(),
+            now);
+    UserPointsAccount savedAccount = userPointsPersistencePort.saveAccount(updatedAccount);
+
+    PointsTransaction transaction =
+        new PointsTransaction(
+            null,
+            null,
+            txRef,
+            savedAccount.userId(),
+            storeUid,
+            null,
+            PointsTransactionType.REDEEM,
+            pointsToDebit,
+            newBalance,
+            SOURCE_TYPE_CLICK_COLLECT_GIFT,
+            description,
+            now);
+    userPointsPersistencePort.saveTransaction(savedAccount.id(), transaction);
+
+    if (log.isInfoEnabled()) {
+      log.info(
+          "Committed loyalty points debit: order={}, txRef={}, pointsDebited={}, newBalance={}",
+          orderRef,
+          txRef,
+          pointsToDebit,
+          newBalance);
+    }
+  }
+
+  private UUID resolveHoldStoreUid(LoyaltyPointsHoldJpaEntity hold) {
+    if (hold.getItems() == null || hold.getItems().isEmpty()) {
+      return null;
+    }
+    return hold.getItems().get(0).getStoreUid();
+  }
+
+  private String buildHoldDescription(String orderRef, LoyaltyPointsHoldJpaEntity hold) {
+    if (hold.getItems() == null || hold.getItems().isEmpty()) {
+      return "Gift redemption Click & Collect " + orderRef;
+    }
+    String names =
+        hold.getItems().stream()
+            .map(i -> i.getQuantity() + "x " + i.getGiftName())
+            .collect(java.util.stream.Collectors.joining(", "));
+    String full = "Gift redemption Click & Collect " + orderRef + " (" + names + ")";
+    return full.length() > 255 ? full.substring(0, 252) + "..." : full;
   }
 
   @Scheduled(fixedDelay = 60_000L)
