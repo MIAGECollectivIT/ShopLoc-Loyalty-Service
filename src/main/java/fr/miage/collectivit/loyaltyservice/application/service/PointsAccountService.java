@@ -53,6 +53,9 @@ public class PointsAccountService
   private final UserPointsPersistencePort userPointsPersistencePort;
   private final TransactionTemplate transactionTemplate;
 
+  @Autowired(required = false)
+  private LoyaltyPointsHoldService loyaltyPointsHoldService;
+
   @Autowired
   public PointsAccountService(
       MerchantLoyaltyRatePersistencePort persistencePort,
@@ -188,6 +191,10 @@ public class PointsAccountService
     }
 
     String orderRef = event.orderReference().trim();
+    if (hasGiftPoints(event) && loyaltyPointsHoldService != null) {
+      loyaltyPointsHoldService.commitHold(event);
+    }
+
     String resolvedSingleStoreName = resolveSingleOrderStoreName(event);
 
     executeInTransaction(
@@ -225,6 +232,11 @@ public class PointsAccountService
       return calculatePoints(event.totalAmount(), DEFAULT_EURO_AMOUNT, DEFAULT_POINTS_REWARD);
     }
     return BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP);
+  }
+
+  private boolean hasGiftPoints(OrderPaidKafkaEvent event) {
+    return (event.totalPointsCost() != null && event.totalPointsCost() > 0)
+        || (event.gifts() != null && !event.gifts().isEmpty());
   }
 
   private static final int MIN_BATCH_RATE_QUERY_SIZE = 2;
