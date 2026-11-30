@@ -14,13 +14,15 @@ public class LoyaltyGiftMapper {
     }
     return new LoyaltyGift(
         entity.getId(),
-        entity.getStoreId(),
+        entity.getUid(),
+        entity.getStoreUid(),
         entity.getName(),
         entity.getDescription(),
         entity.getPointsCost(),
         entity.getStock(),
         entity.getImageUrl(),
         entity.isActive(),
+        entity.isVfpExclusive(),
         entity.getCreatedAt(),
         entity.getUpdatedAt());
   }
@@ -31,13 +33,15 @@ public class LoyaltyGiftMapper {
     }
     return LoyaltyGiftJpaEntity.builder()
         .id(domain.getId())
-        .storeId(domain.getStoreId())
+        .uid(domain.getUid())
+        .storeUid(domain.getStoreUid())
         .name(domain.getName())
         .description(domain.getDescription())
         .pointsCost(domain.getPointsCost())
         .stock(domain.getStock())
         .imageUrl(domain.getImageUrl())
         .active(domain.isActive())
+        .vfpExclusive(domain.isVfpExclusive())
         .createdAt(domain.getCreatedAt())
         .updatedAt(domain.getUpdatedAt())
         .build();

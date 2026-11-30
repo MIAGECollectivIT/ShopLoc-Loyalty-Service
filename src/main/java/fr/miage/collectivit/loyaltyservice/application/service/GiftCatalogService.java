@@ -1,8 +1,6 @@
 package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.GiftNotFoundException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreAccessDeniedException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.model.CatalogGiftItem;
 import fr.miage.collectivit.loyaltyservice.domain.model.GiftImageResource;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
@@ -16,6 +14,7 @@ import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort
 import java.io.InputStream;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,8 +26,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @SuppressWarnings({"PMD.AvoidCatchingGenericException", "PMD.TooManyMethods"})
 public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCatalogQuery {
-
-  private static final String ROLE_ADMIN = "ADMIN";
 
   private final LoyaltyGiftPersistencePort persistencePort;
   private final StoreVerificationPort storeVerificationPort;
@@ -48,22 +45,22 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
 
   @Override
   public LoyaltyGift createGift(
-      Long storeId, GiftCreateCommand command, Long userId, String userRole) {
-    return createGift(storeId, command, null, 0, null, null, userId, userRole);
+      UUID storeUid, GiftCreateCommand command, UUID userId, String userRole) {
+    return createGift(storeUid, command, null, 0, null, null, userId, userRole);
   }
 
   @Override
   public LoyaltyGift createGift(
-      Long storeId,
+      UUID storeUid,
       GiftCreateCommand command,
       InputStream imageStream,
       long imageSize,
       String originalFilename,
       String contentType,
-      Long userId,
+      UUID userId,
       String userRole) {
     // Network I/O (store-service, S3) is kept outside of the DB transaction.
-    validateStoreOwnership(storeId, userId, userRole);
+    validateStoreOwnership(storeUid, userId, userRole);
 
     boolean uploaded = imageStream != null && imageSize > 0;
     String finalImageUrl =
@@ -76,12 +73,13 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
           status ->
               persistencePort.save(
                   new LoyaltyGift(
-                      storeId,
+                      storeUid,
                       command.name(),
                       command.description(),
                       command.pointsCost(),
                       command.stock(),
-                      finalImageUrl)));
+                      finalImageUrl,
+                      command.vfpExclusive())));
     } catch (RuntimeException ex) {
       if (uploaded) {
         deleteImageQuietly(finalImageUrl);
@@ -92,22 +90,22 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
 
   @Override
   public LoyaltyGift updateGift(
-      Long storeId, Long giftId, GiftUpdateCommand command, Long userId, String userRole) {
-    return updateGift(storeId, giftId, command, null, 0, null, null, userId, userRole);
+      UUID storeUid, UUID giftUid, GiftUpdateCommand command, UUID userId, String userRole) {
+    return updateGift(storeUid, giftUid, command, null, 0, null, null, userId, userRole);
   }
 
   @Override
   public LoyaltyGift updateGift(
-      Long storeId,
-      Long giftId,
+      UUID storeUid,
+      UUID giftUid,
       GiftUpdateCommand command,
       InputStream imageStream,
       long imageSize,
       String originalFilename,
       String contentType,
-      Long userId,
+      UUID userId,
       String userRole) {
-    validateStoreOwnership(storeId, userId, userRole);
+    validateStoreOwnership(storeUid, userId, userRole);
 
     boolean uploaded = imageStream != null && imageSize > 0;
     String newImageUrl =
@@ -123,15 +121,19 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
               status -> {
                 LoyaltyGift gift =
                     persistencePort
-                        .findByIdAndStoreIdForUpdate(giftId, storeId)
-                        .orElseThrow(() -> new GiftNotFoundException(storeId, giftId));
+                        .findByUidAndStoreUidForUpdate(giftUid, storeUid)
+                        .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
                 previousImageUrl[0] = gift.getImageUrl();
                 String finalImageUrl =
                     newImageUrl != null
                         ? newImageUrl
                         : (command.imageUrl() != null ? command.imageUrl() : gift.getImageUrl());
                 gift.update(
-                    command.name(), command.description(), command.pointsCost(), finalImageUrl);
+                    command.name(),
+                    command.description(),
+                    command.pointsCost(),
+                    finalImageUrl,
+                    command.vfpExclusive());
                 return persistencePort.save(gift);
               });
     } catch (RuntimeException ex) {
@@ -153,52 +155,56 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
 
   @Override
   public LoyaltyGift adjustStock(
-      Long storeId, Long giftId, int delta, Long userId, String userRole) {
-    validateStoreOwnership(storeId, userId, userRole);
+      UUID storeUid, UUID giftUid, int delta, UUID userId, String userRole) {
+    validateStoreOwnership(storeUid, userId, userRole);
     return transactionTemplate.execute(
         status -> {
           LoyaltyGift gift =
               persistencePort
-                  .findByIdAndStoreIdForUpdate(giftId, storeId)
-                  .orElseThrow(() -> new GiftNotFoundException(storeId, giftId));
+                  .findByUidAndStoreUidForUpdate(giftUid, storeUid)
+                  .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
           gift.adjustStock(delta);
           return persistencePort.save(gift);
         });
   }
 
   @Override
-  public void deleteGift(Long storeId, Long giftId, Long userId, String userRole) {
-    validateStoreOwnership(storeId, userId, userRole);
+  public void deleteGift(UUID storeUid, UUID giftUid, UUID userId, String userRole) {
+    validateStoreOwnership(storeUid, userId, userRole);
     transactionTemplate.executeWithoutResult(
         status -> {
           LoyaltyGift gift =
               persistencePort
-                  .findByIdAndStoreIdForUpdate(giftId, storeId)
-                  .orElseThrow(() -> new GiftNotFoundException(storeId, giftId));
-          persistencePort.deleteById(gift.getId());
+                  .findByUidAndStoreUidForUpdate(giftUid, storeUid)
+                  .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
+          persistencePort.deleteByUid(gift.getUid());
         });
   }
 
   @Override
   @Transactional(readOnly = true)
-  public List<LoyaltyGift> getGiftsByStore(Long storeId, boolean includeInactive) {
+  public List<LoyaltyGift> getGiftsByStore(UUID storeUid, boolean includeInactive) {
     if (includeInactive) {
-      return persistencePort.findByStoreId(storeId);
+      return persistencePort.findByStoreUid(storeUid);
     }
-    return persistencePort.findActiveByStoreId(storeId);
+    return persistencePort.findActiveByStoreUid(storeUid);
   }
 
   @Override
   @Transactional(readOnly = true)
-  public LoyaltyGift getGiftById(Long storeId, Long giftId) {
+  public LoyaltyGift getGiftByUid(UUID storeUid, UUID giftUid) {
     return persistencePort
-        .findByIdAndStoreId(giftId, storeId)
-        .orElseThrow(() -> new GiftNotFoundException(storeId, giftId));
+        .findByUidAndStoreUid(giftUid, storeUid)
+        .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
   }
 
   @Override
-  public Optional<GiftImageResource> getGiftImage(Long storeId, Long giftId) {
-    LoyaltyGift gift = getGiftById(storeId, giftId);
+  @Transactional(readOnly = true)
+  public Optional<GiftImageResource> getGiftImage(UUID storeUid, UUID giftUid) {
+    LoyaltyGift gift =
+        persistencePort
+            .findByUidAndStoreUid(giftUid, storeUid)
+            .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
     if (gift.getImageUrl() == null || gift.getImageUrl().isBlank()) {
       return Optional.empty();
     }
@@ -206,27 +212,32 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
   }
 
   @Override
-  @Transactional(readOnly = true)
-  public List<CatalogGiftItem> getPublicCatalog(Long storeId, String category) {
+  public List<CatalogGiftItem> getPublicCatalog(UUID storeUid, String category) {
     List<LoyaltyGift> activeGifts =
-        storeId != null
-            ? persistencePort.findActiveByStoreId(storeId)
+        storeUid != null
+            ? persistencePort.findActiveByStoreUid(storeUid)
             : persistencePort.findAllActive();
 
-    java.util.Map<Long, String> storeNames = new java.util.HashMap<>();
-    java.util.Map<Long, String> storeCategories = new java.util.HashMap<>();
+    java.util.Map<UUID, StoreVerificationPort.StoreInfo> storeInfos = new java.util.HashMap<>();
 
     return activeGifts.stream()
         .map(
             gift -> {
-              Long sId = gift.getStoreId();
-              String sName =
-                  storeNames.computeIfAbsent(
-                      sId, id -> storeVerificationPort.findStoreName(id).orElse(null));
-              String sCat =
-                  storeCategories.computeIfAbsent(
-                      sId, id -> storeVerificationPort.findStoreCategory(id).orElse(null));
-              return CatalogGiftItem.of(gift, sName, sCat);
+              UUID currentStoreUid = gift.getStoreUid();
+              StoreVerificationPort.StoreInfo info =
+                  storeInfos.computeIfAbsent(
+                      currentStoreUid,
+                      uid ->
+                          storeVerificationPort
+                              .findStoreInfo(uid)
+                              .orElseGet(
+                                  () ->
+                                      new StoreVerificationPort.StoreInfo(
+                                          storeVerificationPort.findStoreName(uid).orElse(null),
+                                          storeVerificationPort
+                                              .findStoreCategory(uid)
+                                              .orElse(null))));
+              return CatalogGiftItem.of(gift, info.name(), info.category());
             })
         .filter(
             item -> {
@@ -240,6 +251,9 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
   }
 
   private void deleteImageQuietly(String imageUrl) {
+    if (imageUrl == null || imageUrl.isBlank()) {
+      return;
+    }
     try {
       giftImageStoragePort.deleteImage(imageUrl);
     } catch (RuntimeException ex) {
@@ -251,22 +265,7 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
     }
   }
 
-  private void validateStoreOwnership(Long storeId, Long callerUserId, String callerRole) {
-    if (ROLE_ADMIN.equalsIgnoreCase(callerRole)) {
-      return;
-    }
-    if (callerUserId == null) {
-      throw new StoreAccessDeniedException(
-          "Missing user identifier for modifying store " + storeId);
-    }
-    Long ownerId =
-        storeVerificationPort
-            .findStoreOwnerId(storeId)
-            .orElseThrow(() -> new StoreNotFoundException(storeId));
-
-    if (!ownerId.equals(callerUserId)) {
-      throw new StoreAccessDeniedException(
-          "Access denied: you are not the owner of store " + storeId);
-    }
+  private void validateStoreOwnership(UUID storeUid, UUID callerUserId, String callerRole) {
+    StoreOwnershipValidator.validate(storeVerificationPort, storeUid, callerUserId, callerRole);
   }
 }

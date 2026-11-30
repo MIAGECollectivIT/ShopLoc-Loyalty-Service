@@ -23,7 +23,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
   public static final String TOKEN_PREFIX = "Bearer ";
 
   public static final String ATTR_USER_ID = "authenticatedUserId";
-  public static final String ATTR_USER_DB_ID = "authenticatedUserDbId";
   public static final String ATTR_USER_EMAIL = "authenticatedUserEmail";
   public static final String ATTR_USER_ROLE = "authenticatedUserRole";
   public static final String ATTR_CLAIMS = "jwtClaims";
@@ -33,7 +32,8 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
   private static final Set<String> PUBLIC_EXACT_PATHS = Set.of("/swagger-ui.html", "/error");
   private static final String DOCS_PREFIX = "/v3/api-docs";
   private static final String SWAGGER_PREFIX = "/swagger-ui";
-  private static final String ACTUATOR_PREFIX = "/actuator";
+  private static final String ACTUATOR_HEALTH_PATH = "/actuator/health";
+  private static final String ACTUATOR_HEALTH_PREFIX = "/actuator/health/";
 
   private final JwtValidatorService jwtValidatorService;
 
@@ -141,24 +141,10 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
   private void populateRequestAttributes(
       HttpServletRequest request, Claims claims, String userRole, String token) {
     request.setAttribute(ATTR_USER_ID, claims.get("userId", String.class));
-    Object dbIdObj = claims.get("dbId");
-    if (dbIdObj instanceof Number num) {
-      request.setAttribute(ATTR_USER_DB_ID, num.longValue());
-    } else if (dbIdObj != null) {
-      parseAndSetDbId(request, dbIdObj.toString());
-    }
     request.setAttribute(ATTR_USER_EMAIL, claims.get("email", String.class));
     request.setAttribute(ATTR_USER_ROLE, userRole);
     request.setAttribute(ATTR_CLAIMS, claims);
     request.setAttribute(ATTR_RAW_TOKEN, token);
-  }
-
-  private void parseAndSetDbId(HttpServletRequest request, String dbIdStr) {
-    try {
-      request.setAttribute(ATTR_USER_DB_ID, Long.parseLong(dbIdStr));
-    } catch (NumberFormatException ignored) {
-      // Ignored if format does not match
-    }
   }
 
   private boolean checkRoleAuthorization(
@@ -184,11 +170,11 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
   }
 
   private boolean isWhitelisted(String path) {
-    if (PUBLIC_EXACT_PATHS.contains(path)) {
+    if (PUBLIC_EXACT_PATHS.contains(path) || ACTUATOR_HEALTH_PATH.equals(path)) {
       return true;
     }
     return path.startsWith(DOCS_PREFIX)
         || path.startsWith(SWAGGER_PREFIX)
-        || path.startsWith(ACTUATOR_PREFIX);
+        || path.startsWith(ACTUATOR_HEALTH_PREFIX);
   }
 }
