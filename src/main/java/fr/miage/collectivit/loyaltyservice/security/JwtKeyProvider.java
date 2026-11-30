@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.JwtParser;
+import io.jsonwebtoken.JwtParserBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
@@ -51,8 +52,11 @@ public class JwtKeyProvider {
   @Value("${services.users.url:http://users-service:8080}")
   private String usersServiceUrl;
 
-  private JwtParser rsaParser;
-  private JwtParser hmacParser;
+  @Value("${application.security.jwt.issuer:}")
+  private String expectedIssuer;
+
+  private volatile JwtParser rsaParser;
+  private volatile JwtParser hmacParser;
 
   @PostConstruct
   public void init() {
@@ -80,7 +84,7 @@ public class JwtKeyProvider {
       if (decoded.length > MIN_RSA_KEY_BYTES) {
         KeyFactory keyFactory = KeyFactory.getInstance(RSA_ALGORITHM);
         PublicKey publicKey = keyFactory.generatePublic(new X509EncodedKeySpec(decoded));
-        this.rsaParser = Jwts.parser().verifyWith(publicKey).build();
+        this.rsaParser = applyIssuerRequirement(Jwts.parser().verifyWith(publicKey)).build();
         if (log.isInfoEnabled()) {
           log.info("JWT Validator initialized with asymmetric RSA public key (RS256).");
         }
@@ -105,7 +109,7 @@ public class JwtKeyProvider {
         keyBytes = trimmed.getBytes(StandardCharsets.UTF_8);
       }
       SecretKey secretKey = Keys.hmacShaKeyFor(keyBytes);
-      this.hmacParser = Jwts.parser().verifyWith(secretKey).build();
+      this.hmacParser = applyIssuerRequirement(Jwts.parser().verifyWith(secretKey)).build();
       if (log.isInfoEnabled()) {
         log.info("JWT Validator initialized with HMAC symmetric key support.");
       }
@@ -114,6 +118,13 @@ public class JwtKeyProvider {
         log.warn("Unable to initialize HMAC key: {}", ex.getMessage());
       }
     }
+  }
+
+  private JwtParserBuilder applyIssuerRequirement(JwtParserBuilder builder) {
+    if (expectedIssuer != null && !expectedIssuer.isBlank()) {
+      return builder.requireIssuer(expectedIssuer.trim());
+    }
+    return builder;
   }
 
   public synchronized void fetchPublicKeyFromUsersService() {

@@ -34,9 +34,9 @@ class GlobalExceptionHandlerTest {
     assertThat(response.getBody()).isNotNull();
     assertThat(response.getBody().getStatus()).isEqualTo(HttpStatus.CONFLICT.value());
     assertThat(response.getBody().getDetail())
-        .isEqualTo("A database conflict occurred while updating loyalty rate for store.");
+        .isEqualTo("A database conflict occurred while processing the request.");
     assertThat(response.getBody().getProperties().get("message"))
-        .isEqualTo("A database conflict occurred while updating loyalty rate for store.");
+        .isEqualTo("A database conflict occurred while processing the request.");
   }
 
   @Test

@@ -2,8 +2,6 @@ package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.DuplicatePhysicalRedemptionException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.InsufficientLoyaltyPointsException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreAccessDeniedException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.UserNotVfpException;
 import fr.miage.collectivit.loyaltyservice.domain.model.PhysicalGiftRedemptionResult;
 import fr.miage.collectivit.loyaltyservice.domain.model.PhysicalGiftRedemptionResult.RedeemedGiftItem;
@@ -17,6 +15,8 @@ import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistenc
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserVfpPersistencePort;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.entity.LoyaltyPointsHoldJpaEntity.HoldStatus;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.repository.SpringDataLoyaltyPointsHoldRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -41,17 +42,34 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SuppressWarnings({"PMD.LawOfDemeter", "PMD.ExcessiveImports"})
 public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase {
 
-  private static final String ROLE_ADMIN = "ADMIN";
   private static final String SOURCE_TYPE_PHYSICAL_GIFT = "GIFT_REDEEM_PHYSICAL";
 
   private final LoyaltyGiftPersistencePort loyaltyGiftPersistencePort;
   private final UserPointsPersistencePort userPointsPersistencePort;
   private final StoreVerificationPort storeVerificationPort;
   private final UserVfpPersistencePort userVfpPersistencePort;
+  private final SpringDataLoyaltyPointsHoldRepository holdRepository;
   private final TransactionTemplate transactionTemplate;
   private final Clock clock;
 
   @Autowired
+  public PhysicalGiftRedemptionService(
+      LoyaltyGiftPersistencePort loyaltyGiftPersistencePort,
+      UserPointsPersistencePort userPointsPersistencePort,
+      StoreVerificationPort storeVerificationPort,
+      UserVfpPersistencePort userVfpPersistencePort,
+      SpringDataLoyaltyPointsHoldRepository holdRepository,
+      TransactionTemplate transactionTemplate) {
+    this(
+        loyaltyGiftPersistencePort,
+        userPointsPersistencePort,
+        storeVerificationPort,
+        userVfpPersistencePort,
+        holdRepository,
+        transactionTemplate,
+        Clock.systemUTC());
+  }
+
   public PhysicalGiftRedemptionService(
       LoyaltyGiftPersistencePort loyaltyGiftPersistencePort,
       UserPointsPersistencePort userPointsPersistencePort,
@@ -63,6 +81,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         userPointsPersistencePort,
         storeVerificationPort,
         userVfpPersistencePort,
+        null,
         transactionTemplate,
         Clock.systemUTC());
   }
@@ -78,6 +97,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         userPointsPersistencePort,
         storeVerificationPort,
         null,
+        null,
         transactionTemplate,
         clock);
   }
@@ -89,10 +109,29 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
       UserVfpPersistencePort userVfpPersistencePort,
       TransactionTemplate transactionTemplate,
       Clock clock) {
+    this(
+        loyaltyGiftPersistencePort,
+        userPointsPersistencePort,
+        storeVerificationPort,
+        userVfpPersistencePort,
+        null,
+        transactionTemplate,
+        clock);
+  }
+
+  public PhysicalGiftRedemptionService(
+      LoyaltyGiftPersistencePort loyaltyGiftPersistencePort,
+      UserPointsPersistencePort userPointsPersistencePort,
+      StoreVerificationPort storeVerificationPort,
+      UserVfpPersistencePort userVfpPersistencePort,
+      SpringDataLoyaltyPointsHoldRepository holdRepository,
+      TransactionTemplate transactionTemplate,
+      Clock clock) {
     this.loyaltyGiftPersistencePort = loyaltyGiftPersistencePort;
     this.userPointsPersistencePort = userPointsPersistencePort;
     this.storeVerificationPort = storeVerificationPort;
     this.userVfpPersistencePort = userVfpPersistencePort;
+    this.holdRepository = holdRepository;
     this.transactionTemplate = transactionTemplate;
     this.clock = clock;
   }
@@ -231,12 +270,20 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
                             "Solde de points insuffisant : disponible 0.0 pts, requis %.1f pts.",
                             totalCost)));
 
-    if (account.balance().compareTo(totalCost) < 0) {
+    BigDecimal activeHeld =
+        holdRepository != null
+            ? Objects.requireNonNullElse(
+                holdRepository.sumTotalPointsByUserIdAndStatus(account.userId(), HoldStatus.ACTIVE),
+                BigDecimal.ZERO)
+            : BigDecimal.ZERO;
+    BigDecimal availableBalance = account.balance().subtract(activeHeld).max(BigDecimal.ZERO);
+
+    if (availableBalance.compareTo(totalCost) < 0) {
       throw new InsufficientLoyaltyPointsException(
           String.format(
               Locale.ROOT,
               "Solde de points insuffisant : disponible %.1f pts, requis %.1f pts.",
-              account.balance(),
+              availableBalance,
               totalCost));
     }
     return account;
@@ -257,22 +304,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
   }
 
   private void validateStoreOwnership(UUID storeUid, UUID callerUserId, String callerRole) {
-    if (ROLE_ADMIN.equalsIgnoreCase(callerRole)) {
-      return;
-    }
-    if (callerUserId == null) {
-      throw new StoreAccessDeniedException(
-          "Missing user identifier for redeeming gifts in store " + storeUid);
-    }
-    UUID ownerUid =
-        storeVerificationPort
-            .findStoreOwnerUid(storeUid)
-            .orElseThrow(() -> new StoreNotFoundException(storeUid));
-
-    if (!ownerUid.equals(callerUserId)) {
-      throw new StoreAccessDeniedException(
-          "Access denied: you are not the owner of store " + storeUid);
-    }
+    StoreOwnershipValidator.validate(storeVerificationPort, storeUid, callerUserId, callerRole);
   }
 
   private String resolveStoreName(UUID storeUid) {

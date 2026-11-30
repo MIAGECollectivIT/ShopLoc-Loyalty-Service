@@ -27,19 +27,22 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Manages atomic loyalty points holds and gift stock reservation for Click & Collect orders (Story
@@ -47,7 +50,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @SuppressWarnings({
   "PMD.LawOfDemeter",
   "PMD.ExcessiveImports",
@@ -68,8 +70,39 @@ public class LoyaltyPointsHoldService {
   private final UserVfpPersistencePort userVfpPersistencePort;
   private final SalesTransactionPort salesTransactionPort;
   private final SpringDataLoyaltyPointsHoldRepository holdRepository;
+  private final TransactionTemplate transactionTemplate;
 
-  @Transactional
+  @Autowired
+  public LoyaltyPointsHoldService(
+      LoyaltyGiftPersistencePort loyaltyGiftPersistencePort,
+      UserPointsPersistencePort userPointsPersistencePort,
+      UserVfpPersistencePort userVfpPersistencePort,
+      SalesTransactionPort salesTransactionPort,
+      SpringDataLoyaltyPointsHoldRepository holdRepository,
+      TransactionTemplate transactionTemplate) {
+    this.loyaltyGiftPersistencePort = loyaltyGiftPersistencePort;
+    this.userPointsPersistencePort = userPointsPersistencePort;
+    this.userVfpPersistencePort = userVfpPersistencePort;
+    this.salesTransactionPort = salesTransactionPort;
+    this.holdRepository = holdRepository;
+    this.transactionTemplate = transactionTemplate;
+  }
+
+  public LoyaltyPointsHoldService(
+      LoyaltyGiftPersistencePort loyaltyGiftPersistencePort,
+      UserPointsPersistencePort userPointsPersistencePort,
+      UserVfpPersistencePort userVfpPersistencePort,
+      SalesTransactionPort salesTransactionPort,
+      SpringDataLoyaltyPointsHoldRepository holdRepository) {
+    this(
+        loyaltyGiftPersistencePort,
+        userPointsPersistencePort,
+        userVfpPersistencePort,
+        salesTransactionPort,
+        holdRepository,
+        null);
+  }
+
   public LoyaltyHoldResponse createHold(CreateLoyaltyHoldRequest request) {
     String orderRef = request.orderReference().trim();
     Optional<LoyaltyPointsHoldJpaEntity> existing = holdRepository.findByOrderReference(orderRef);
@@ -79,58 +112,76 @@ public class LoyaltyPointsHoldService {
 
     String userId = request.userId().trim();
     Map<GiftKey, Integer> aggregated = aggregateItems(request.items());
+    // Network I/O (sales-service) is executed outside the DB transaction.
     verifyPriorPurchases(userId, aggregated);
 
-    UserPointsAccount account =
-        userPointsPersistencePort
-            .findAccountByUserIdForUpdate(userId)
-            .orElseThrow(
-                () ->
-                    new InsufficientLoyaltyPointsException(
-                        "Solde de points insuffisant : aucun compte fidélité actif."));
+    return executeInTransaction(
+        () -> {
+          Optional<LoyaltyPointsHoldJpaEntity> existingInTx =
+              holdRepository.findByOrderReference(orderRef);
+          if (existingInTx.isPresent()) {
+            return toResponse(existingInTx.get());
+          }
 
-    BigDecimal activeHeld =
-        Objects.requireNonNullElse(
-            holdRepository.sumTotalPointsByUserIdAndStatus(userId, HoldStatus.ACTIVE),
-            BigDecimal.ZERO);
-    BigDecimal availablePoints = account.balance().subtract(activeHeld).max(BigDecimal.ZERO);
-    boolean isVfp =
-        userVfpPersistencePort.findByUserId(userId).map(UserVfpStatus::isVfp).orElse(false);
+          UserPointsAccount account =
+              userPointsPersistencePort
+                  .findAccountByUserIdForUpdate(userId)
+                  .orElseThrow(
+                      () ->
+                          new InsufficientLoyaltyPointsException(
+                              "Solde de points insuffisant : aucun compte fidélité actif."));
 
-    List<LoyaltyPointsHoldItemJpaEntity> holdItems = new ArrayList<>();
-    long totalPointsLong = reserveGifts(aggregated, isVfp, holdItems);
+          BigDecimal activeHeld =
+              Objects.requireNonNullElse(
+                  holdRepository.sumTotalPointsByUserIdAndStatus(userId, HoldStatus.ACTIVE),
+                  BigDecimal.ZERO);
+          BigDecimal availablePoints = account.balance().subtract(activeHeld).max(BigDecimal.ZERO);
+          boolean isVfp =
+              userVfpPersistencePort.findByUserId(userId).map(UserVfpStatus::isVfp).orElse(false);
 
-    BigDecimal totalPoints = BigDecimal.valueOf(totalPointsLong).setScale(1, RoundingMode.HALF_UP);
-    if (availablePoints.compareTo(totalPoints) < 0) {
-      throw new InsufficientLoyaltyPointsException(
-          String.format(
-              Locale.ROOT,
-              "Solde de points insuffisant : disponible %.1f pts, requis %.1f pts.",
-              availablePoints,
-              totalPoints));
+          List<LoyaltyPointsHoldItemJpaEntity> holdItems = new ArrayList<>();
+          long totalPointsLong = reserveGifts(aggregated, isVfp, holdItems);
+
+          BigDecimal totalPoints =
+              BigDecimal.valueOf(totalPointsLong).setScale(1, RoundingMode.HALF_UP);
+          if (availablePoints.compareTo(totalPoints) < 0) {
+            throw new InsufficientLoyaltyPointsException(
+                String.format(
+                    Locale.ROOT,
+                    "Solde de points insuffisant : disponible %.1f pts, requis %.1f pts.",
+                    availablePoints,
+                    totalPoints));
+          }
+
+          LoyaltyPointsHoldJpaEntity hold =
+              LoyaltyPointsHoldJpaEntity.builder()
+                  .uid(UUID.randomUUID())
+                  .orderReference(orderRef)
+                  .userId(userId)
+                  .totalPoints(totalPoints)
+                  .status(HoldStatus.ACTIVE)
+                  .expiresAt(request.expiresAt())
+                  .items(new ArrayList<>())
+                  .build();
+          holdItems.forEach(hold::addItem);
+
+          LoyaltyPointsHoldJpaEntity saved = holdRepository.save(hold);
+          if (log.isInfoEnabled()) {
+            log.info(
+                "Created loyalty hold for order={}, user={}, totalPoints={}",
+                orderRef,
+                userId,
+                totalPoints);
+          }
+          return toResponse(saved);
+        });
+  }
+
+  private <T> T executeInTransaction(Supplier<T> action) {
+    if (transactionTemplate != null) {
+      return transactionTemplate.execute(status -> action.get());
     }
-
-    LoyaltyPointsHoldJpaEntity hold =
-        LoyaltyPointsHoldJpaEntity.builder()
-            .uid(UUID.randomUUID())
-            .orderReference(orderRef)
-            .userId(userId)
-            .totalPoints(totalPoints)
-            .status(HoldStatus.ACTIVE)
-            .expiresAt(request.expiresAt())
-            .items(new ArrayList<>())
-            .build();
-    holdItems.forEach(hold::addItem);
-
-    LoyaltyPointsHoldJpaEntity saved = holdRepository.save(hold);
-    if (log.isInfoEnabled()) {
-      log.info(
-          "Created loyalty hold for order={}, user={}, totalPoints={}",
-          orderRef,
-          userId,
-          totalPoints);
-    }
-    return toResponse(saved);
+    return action.get();
   }
 
   private void verifyPriorPurchases(String userId, Map<GiftKey, Integer> aggregated) {
@@ -237,7 +288,8 @@ public class LoyaltyPointsHoldService {
             txRef,
             orderRef,
             resolveHoldStoreUid(hold),
-            buildHoldDescription(orderRef, hold));
+            buildHoldDescription(orderRef, hold),
+            false);
         hold.setStatus(HoldStatus.COMMITTED);
         hold.setUpdatedAt(Instant.now());
         holdRepository.save(hold);
@@ -265,7 +317,8 @@ public class LoyaltyPointsHoldService {
         txRef,
         orderRef,
         storeUid,
-        "Gift redemption Click & Collect " + orderRef);
+        "Gift redemption Click & Collect " + orderRef,
+        true);
   }
 
   private void debitAndRecordTransaction(
@@ -274,7 +327,8 @@ public class LoyaltyPointsHoldService {
       String txRef,
       String orderRef,
       UUID storeUid,
-      String description) {
+      String description,
+      boolean deductActiveHolds) {
     UserPointsAccount account =
         userPointsPersistencePort
             .findAccountByUserIdForUpdate(userId)
@@ -283,13 +337,22 @@ public class LoyaltyPointsHoldService {
                     new InsufficientLoyaltyPointsException(
                         "Insufficient loyalty points: no active account for user " + userId));
 
-    if (account.balance().compareTo(pointsToDebit) < 0) {
+    BigDecimal availableBalance = account.balance();
+    if (deductActiveHolds) {
+      BigDecimal activeHeld =
+          Objects.requireNonNullElse(
+              holdRepository.sumTotalPointsByUserIdAndStatus(userId, HoldStatus.ACTIVE),
+              BigDecimal.ZERO);
+      availableBalance = availableBalance.subtract(activeHeld).max(BigDecimal.ZERO);
+    }
+
+    if (availableBalance.compareTo(pointsToDebit) < 0) {
       throw new InsufficientLoyaltyPointsException(
           String.format(
               Locale.ROOT,
               "Insufficient loyalty points for order %s: available %.1f pts, required %.1f pts.",
               orderRef,
-              account.balance(),
+              availableBalance,
               pointsToDebit));
     }
 
@@ -357,18 +420,27 @@ public class LoyaltyPointsHoldService {
     Instant now = Instant.now();
     List<LoyaltyPointsHoldJpaEntity> expired =
         holdRepository.findByStatusAndExpiresAtBefore(HoldStatus.ACTIVE, now);
+    List<LoyaltyPointsHoldJpaEntity> released = new ArrayList<>();
     for (LoyaltyPointsHoldJpaEntity hold : expired) {
+      if (hold.getStatus() != HoldStatus.ACTIVE) {
+        continue;
+      }
       restoreGiftStocks(hold);
       hold.setStatus(HoldStatus.RELEASED);
       hold.setUpdatedAt(now);
+      released.add(hold);
     }
-    if (!expired.isEmpty()) {
-      holdRepository.saveAll(expired);
+    if (!released.isEmpty()) {
+      holdRepository.saveAll(released);
     }
   }
 
   private void restoreGiftStocks(LoyaltyPointsHoldJpaEntity hold) {
-    for (LoyaltyPointsHoldItemJpaEntity item : hold.getItems()) {
+    List<LoyaltyPointsHoldItemJpaEntity> sortedItems = new ArrayList<>(hold.getItems());
+    sortedItems.sort(
+        Comparator.comparing(LoyaltyPointsHoldItemJpaEntity::getStoreUid)
+            .thenComparing(LoyaltyPointsHoldItemJpaEntity::getGiftUid));
+    for (LoyaltyPointsHoldItemJpaEntity item : sortedItems) {
       loyaltyGiftPersistencePort
           .findByUidAndStoreUidForUpdate(item.getGiftUid(), item.getStoreUid())
           .ifPresent(
@@ -380,7 +452,7 @@ public class LoyaltyPointsHoldService {
   }
 
   private Map<GiftKey, Integer> aggregateItems(List<HoldItemRequest> items) {
-    Map<GiftKey, Integer> map = new LinkedHashMap<>();
+    Map<GiftKey, Integer> map = new TreeMap<>();
     for (HoldItemRequest item : items) {
       map.merge(new GiftKey(item.storeUid(), item.giftUid()), item.quantity(), Math::addExact);
     }
@@ -409,5 +481,13 @@ public class LoyaltyPointsHoldService {
         itemResponses);
   }
 
-  private record GiftKey(UUID storeUid, UUID giftUid) {}
+  private record GiftKey(UUID storeUid, UUID giftUid) implements Comparable<GiftKey> {
+    private static final Comparator<GiftKey> COMPARATOR =
+        Comparator.comparing(GiftKey::storeUid).thenComparing(GiftKey::giftUid);
+
+    @Override
+    public int compareTo(GiftKey other) {
+      return COMPARATOR.compare(this, other);
+    }
+  }
 }

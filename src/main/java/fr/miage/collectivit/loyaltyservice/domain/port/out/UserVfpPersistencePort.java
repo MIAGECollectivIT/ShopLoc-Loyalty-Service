@@ -13,6 +13,10 @@ public interface UserVfpPersistencePort {
 
   Optional<UserVfpStatus> findByUserId(String userId);
 
+  default Optional<UserVfpStatus> findByUserIdForUpdate(String userId) {
+    return findByUserId(userId);
+  }
+
   UserVfpStatus saveStatus(UserVfpStatus status);
 
   void recordHistory(VfpHistoryEntry entry);

@@ -36,6 +36,15 @@ public class UserVfpPersistenceAdapter implements UserVfpPersistencePort {
 
   @Override
   @Transactional
+  public Optional<UserVfpStatus> findByUserIdForUpdate(String userId) {
+    if (userId == null || userId.isBlank()) {
+      return Optional.empty();
+    }
+    return statusRepository.findByUserIdForUpdate(userId.trim()).map(mapper::toDomain);
+  }
+
+  @Override
+  @Transactional
   public UserVfpStatus saveStatus(UserVfpStatus status) {
     if (status == null) {
       throw new IllegalArgumentException("UserVfpStatus must not be null");

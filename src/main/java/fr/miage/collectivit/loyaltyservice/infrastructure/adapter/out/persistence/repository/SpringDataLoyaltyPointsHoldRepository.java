@@ -30,6 +30,7 @@ public interface SpringDataLoyaltyPointsHoldRepository
   BigDecimal sumTotalPointsByUserIdAndStatus(
       @Param("userId") String userId, @Param("status") HoldStatus status);
 
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
   List<LoyaltyPointsHoldJpaEntity> findByStatusAndExpiresAtBefore(
       HoldStatus status, Instant expiresAt);
 }

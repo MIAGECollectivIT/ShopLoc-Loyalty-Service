@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -77,9 +79,12 @@ public class PublicGiftCatalogController {
           String category,
       @Parameter(description = "Numéro de page (0-indexé)", example = "0")
           @RequestParam(required = false, defaultValue = "0")
+          @Min(0)
           int page,
       @Parameter(description = "Taille de la page", example = "20")
           @RequestParam(required = false, defaultValue = "20")
+          @Min(1)
+          @Max(100)
           int size) {
     List<GiftResponse> responses =
         getGiftCatalogQuery.getPublicCatalog(storeUid, category).stream()
