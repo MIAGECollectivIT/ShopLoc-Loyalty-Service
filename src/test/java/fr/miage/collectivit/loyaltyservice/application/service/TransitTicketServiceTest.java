@@ -57,7 +57,7 @@ class TransitTicketServiceTest {
   @DisplayName("Should activate and persist public transit ticket for eligible active VFP user")
   void shouldActivateTransitTicketSuccessfully() {
     LocalDate today = LocalDate.ofInstant(FIXED_NOW, TransitTicketService.BUSINESS_ZONE);
-    when(userVfpPersistencePort.findByUserId(USER_ID))
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID))
         .thenReturn(Optional.of(new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW)));
     when(transitTicketPersistencePort.existsForUserOnDate(USER_ID, today)).thenReturn(false);
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, today)).thenReturn(false);
@@ -88,7 +88,7 @@ class TransitTicketServiceTest {
   @Test
   @DisplayName("Should reject transit ticket request when user is not VFP")
   void shouldRejectWhenUserIsNotVfp() {
-    when(userVfpPersistencePort.findByUserId(USER_ID))
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID))
         .thenReturn(Optional.of(new UserVfpStatus(USER_ID, false, null, null, FIXED_NOW)));
 
     assertThatThrownBy(() -> service.activateTicket(USER_ID))
@@ -100,7 +100,7 @@ class TransitTicketServiceTest {
       "Should reject transit ticket request when transit ticket was already claimed today (SLE-48)")
   void shouldRejectWhenTransitAlreadyUsedToday() {
     LocalDate today = LocalDate.ofInstant(FIXED_NOW, TransitTicketService.BUSINESS_ZONE);
-    when(userVfpPersistencePort.findByUserId(USER_ID))
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID))
         .thenReturn(Optional.of(new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW)));
     when(transitTicketPersistencePort.existsForUserOnDate(USER_ID, today)).thenReturn(true);
 
@@ -114,7 +114,7 @@ class TransitTicketServiceTest {
       "Should reject transit ticket request when parking benefit was already claimed today (SLE-48)")
   void shouldRejectWhenParkingAlreadyUsedToday() {
     LocalDate today = LocalDate.ofInstant(FIXED_NOW, TransitTicketService.BUSINESS_ZONE);
-    when(userVfpPersistencePort.findByUserId(USER_ID))
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID))
         .thenReturn(Optional.of(new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW)));
     when(transitTicketPersistencePort.existsForUserOnDate(USER_ID, today)).thenReturn(false);
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, today)).thenReturn(true);

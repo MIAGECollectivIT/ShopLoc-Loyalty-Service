@@ -1,8 +1,6 @@
 package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.MerchantLoyaltyRateNotFoundException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreAccessDeniedException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.model.MerchantLoyaltyRate;
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransaction;
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
@@ -44,7 +42,6 @@ public class PointsAccountService
         ProcessPhysicalPaymentLoyaltyUseCase,
         ProcessOrderPaidLoyaltyUseCase {
 
-  private static final String ROLE_ADMIN = "ADMIN";
   private static final BigDecimal DEFAULT_EURO_AMOUNT = new BigDecimal("1.00");
   private static final BigDecimal DEFAULT_POINTS_REWARD = new BigDecimal("1.0");
 
@@ -128,22 +125,7 @@ public class PointsAccountService
   }
 
   private void validateStoreOwnership(UUID storeUid, UUID callerUserId, String callerRole) {
-    if (ROLE_ADMIN.equalsIgnoreCase(callerRole)) {
-      return;
-    }
-    if (callerUserId == null) {
-      throw new StoreAccessDeniedException(
-          "Missing user identifier for modifying store " + storeUid);
-    }
-    UUID ownerUid =
-        storeVerificationPort
-            .findStoreOwnerUid(storeUid)
-            .orElseThrow(() -> new StoreNotFoundException(storeUid));
-
-    if (!ownerUid.equals(callerUserId)) {
-      throw new StoreAccessDeniedException(
-          "Access denied: you are not the owner of store " + storeUid);
-    }
+    StoreOwnershipValidator.validate(storeVerificationPort, storeUid, callerUserId, callerRole);
   }
 
   @Override

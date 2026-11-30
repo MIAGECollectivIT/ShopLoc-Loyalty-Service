@@ -28,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Application service orchestrating VFP parking session validation, third-party acknowledgment
@@ -82,6 +83,7 @@ public class ParkingSessionService
   }
 
   @Override
+  @Transactional
   public VfpParkingSession activateSession(String userId, String licensePlate) {
     String cleanUserId = validateUserId(userId);
     String normalizedPlate = FrenchLicensePlateNormalizer.validateAndNormalize(licensePlate);
@@ -114,6 +116,7 @@ public class ParkingSessionService
   }
 
   @Override
+  @Transactional(readOnly = true)
   @SuppressWarnings("PMD.LawOfDemeter")
   public VfpDailyEligibility getDailyEligibility(String userId) {
     String cleanUserId = validateUserId(userId);
@@ -184,7 +187,7 @@ public class ParkingSessionService
   private void verifyActiveVfpStatus(String userId) {
     UserVfpStatus status =
         userVfpPersistencePort
-            .findByUserId(userId)
+            .findByUserIdForUpdate(userId)
             .orElseThrow(
                 () ->
                     new UserNotVfpException(

@@ -121,7 +121,7 @@ public class GlobalExceptionHandler {
   public ResponseEntity<ProblemDetail> handleDataIntegrityViolation(
       DataIntegrityViolationException ex) {
     return buildResponse(
-        HttpStatus.CONFLICT, "A database conflict occurred while updating loyalty rate for store.");
+        HttpStatus.CONFLICT, "A database conflict occurred while processing the request.");
   }
 
   private ResponseEntity<ProblemDetail> buildResponse(HttpStatus status, String message) {

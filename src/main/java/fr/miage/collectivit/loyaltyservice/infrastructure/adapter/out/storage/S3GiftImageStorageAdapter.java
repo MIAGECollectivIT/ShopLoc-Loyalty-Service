@@ -164,30 +164,50 @@ public class S3GiftImageStorageAdapter implements GiftImageStoragePort {
     String trimmed = imageUrlOrKey.trim();
 
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-      try {
-        URI uri = URI.create(trimmed);
-        String path = uri.getPath();
-        if (path != null && path.startsWith("/")) {
-          path = path.substring(1);
-        }
-        if (path != null && path.contains("/")) {
-          int firstSlash = path.indexOf('/');
-          String extractedBucket = path.substring(0, firstSlash);
-          String extractedKey = path.substring(firstSlash + 1);
-          return new ParsedS3Ref(extractedBucket, extractedKey);
-        }
-        return new ParsedS3Ref(bucketName, path != null ? path : trimmed);
-      } catch (Exception ignored) {
-        return new ParsedS3Ref(bucketName, trimmed);
+      URI uri = URI.create(trimmed);
+      String path = uri.getPath();
+      if (path != null && path.startsWith("/")) {
+        path = path.substring(1);
       }
+      if (path == null || !path.contains("/")) {
+        throw new IllegalArgumentException(
+            "Référence S3 invalide : bucket/clé manquant dans l'URL");
+      }
+      int firstSlash = path.indexOf('/');
+      String extractedBucket = path.substring(0, firstSlash);
+      String extractedKey = path.substring(firstSlash + 1);
+      validateBucketAndKey(extractedBucket, extractedKey);
+      return new ParsedS3Ref(extractedBucket, extractedKey);
     }
 
     if (trimmed.contains("/")) {
       int firstSlash = trimmed.indexOf('/');
-      return new ParsedS3Ref(trimmed.substring(0, firstSlash), trimmed.substring(firstSlash + 1));
+      String extractedBucket = trimmed.substring(0, firstSlash);
+      String extractedKey = trimmed.substring(firstSlash + 1);
+      validateBucketAndKey(extractedBucket, extractedKey);
+      return new ParsedS3Ref(extractedBucket, extractedKey);
     }
 
+    validateBucketAndKey(bucketName, trimmed);
     return new ParsedS3Ref(bucketName, trimmed);
+  }
+
+  private void validateBucketAndKey(String targetBucket, String key) {
+    if (!bucketName.equals(targetBucket)) {
+      throw new IllegalArgumentException(
+          "Bucket S3 non autorisé : '" + targetBucket + "' (attendu : '" + bucketName + "')");
+    }
+    if (key == null || key.isBlank()) {
+      throw new IllegalArgumentException("Clé S3 vide");
+    }
+    if (key.contains("..")) {
+      throw new IllegalArgumentException("Clé S3 invalide : séquence '..' interdite");
+    }
+    for (String segment : key.split("/", -1)) {
+      if (segment.isEmpty()) {
+        throw new IllegalArgumentException("Clé S3 invalide : segment vide interdit");
+      }
+    }
   }
 
   private String guessContentType(String key) {

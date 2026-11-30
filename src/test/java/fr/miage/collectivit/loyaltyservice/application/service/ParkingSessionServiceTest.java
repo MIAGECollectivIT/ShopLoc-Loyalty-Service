@@ -70,7 +70,7 @@ class ParkingSessionServiceTest {
   void shouldActivateAndAcknowledgeSessionSuccessfully() {
     UserVfpStatus activeVfp =
         new UserVfpStatus(USER_ID, true, FIXED_NOW.minusSeconds(3600), null, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, FIXED_DATE)).thenReturn(false);
     when(userVehiclesPort.getUserLicensePlates(USER_ID)).thenReturn(List.of("AA-123-BB"));
     when(parkingGatewayPort.requestParkingTicket(USER_ID, "AA-123-BB", 20))
@@ -99,7 +99,8 @@ class ParkingSessionServiceTest {
   @DisplayName("Should reject when user is not VFP")
   void shouldThrowWhenUserNotVfp() {
     UserVfpStatus inactiveVfp = new UserVfpStatus(USER_ID, false, null, FIXED_NOW, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(inactiveVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID))
+        .thenReturn(Optional.of(inactiveVfp));
 
     assertThatThrownBy(() -> service.activateSession(USER_ID, "AA-123-BB"))
         .isInstanceOf(UserNotVfpException.class);
@@ -117,7 +118,7 @@ class ParkingSessionServiceTest {
   @DisplayName("Should reject when plate is not registered on user profile")
   void shouldThrowWhenPlateNotOwned() {
     UserVfpStatus activeVfp = new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, FIXED_DATE)).thenReturn(false);
     when(userVehiclesPort.getUserLicensePlates(USER_ID)).thenReturn(List.of("CC-456-DD"));
 
@@ -130,7 +131,7 @@ class ParkingSessionServiceTest {
   @DisplayName("Should reject when daily parking session was already used today")
   void shouldThrowWhenDailySessionAlreadyUsed() {
     UserVfpStatus activeVfp = new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, FIXED_DATE)).thenReturn(true);
 
     assertThatThrownBy(() -> service.activateSession(USER_ID, "AA-123-BB"))
@@ -142,7 +143,7 @@ class ParkingSessionServiceTest {
   @DisplayName("Should throw ParkingGatewayUnavailableException when gateway rejects status")
   void shouldThrowWhenGatewayReturnsNonConfirmed() {
     UserVfpStatus activeVfp = new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, FIXED_DATE)).thenReturn(false);
     when(userVehiclesPort.getUserLicensePlates(USER_ID)).thenReturn(List.of("AA-123-BB"));
     when(parkingGatewayPort.requestParkingTicket(USER_ID, "AA-123-BB", 20))
@@ -158,7 +159,7 @@ class ParkingSessionServiceTest {
       "Should translate concurrent DataIntegrityViolationException into ParkingSessionAlreadyUsedException")
   void shouldTranslateConcurrentDuplicateSaveIntoConflict() {
     UserVfpStatus activeVfp = new UserVfpStatus(USER_ID, true, FIXED_NOW, null, FIXED_NOW);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, FIXED_DATE)).thenReturn(false);
     when(userVehiclesPort.getUserLicensePlates(USER_ID)).thenReturn(List.of("AA-123-BB"));
     when(parkingGatewayPort.requestParkingTicket(USER_ID, "AA-123-BB", 20))
@@ -195,7 +196,7 @@ class ParkingSessionServiceTest {
     UserVfpStatus activeVfp =
         new UserVfpStatus(
             USER_ID, true, dstFallbackStart.minusSeconds(3600), null, dstFallbackStart);
-    when(userVfpPersistencePort.findByUserId(USER_ID)).thenReturn(Optional.of(activeVfp));
+    when(userVfpPersistencePort.findByUserIdForUpdate(USER_ID)).thenReturn(Optional.of(activeVfp));
     when(parkingSessionPersistencePort.existsForUserOnDate(USER_ID, parisDate)).thenReturn(false);
     when(userVehiclesPort.getUserLicensePlates(USER_ID)).thenReturn(List.of("AA-123-BB"));
     when(parkingGatewayPort.requestParkingTicket(USER_ID, "AA-123-BB", 20))

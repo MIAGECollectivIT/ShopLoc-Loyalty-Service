@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Application service managing VFP public transit ticket activation, non-cumulation validation
@@ -67,12 +68,16 @@ public class TransitTicketService implements ActivateTransitTicketUseCase {
   }
 
   @Override
+  @Transactional
   @SuppressWarnings("PMD.LawOfDemeter")
   public VfpTransitTicket activateTicket(String userId) {
     String cleanUserId = validateUserId(userId);
 
     boolean isVfp =
-        userVfpPersistencePort.findByUserId(cleanUserId).map(UserVfpStatus::isVfp).orElse(false);
+        userVfpPersistencePort
+            .findByUserIdForUpdate(cleanUserId)
+            .map(UserVfpStatus::isVfp)
+            .orElse(false);
     if (!isVfp) {
       throw new UserNotVfpException("User " + cleanUserId + " does not hold an active VFP status");
     }

@@ -1,8 +1,6 @@
 package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.GiftNotFoundException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreAccessDeniedException;
-import fr.miage.collectivit.loyaltyservice.domain.exception.StoreNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.model.CatalogGiftItem;
 import fr.miage.collectivit.loyaltyservice.domain.model.GiftImageResource;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
@@ -28,8 +26,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @SuppressWarnings({"PMD.AvoidCatchingGenericException", "PMD.TooManyMethods"})
 public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCatalogQuery {
-
-  private static final String ROLE_ADMIN = "ADMIN";
 
   private final LoyaltyGiftPersistencePort persistencePort;
   private final StoreVerificationPort storeVerificationPort;
@@ -203,8 +199,12 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
   }
 
   @Override
+  @Transactional(readOnly = true)
   public Optional<GiftImageResource> getGiftImage(UUID storeUid, UUID giftUid) {
-    LoyaltyGift gift = getGiftByUid(storeUid, giftUid);
+    LoyaltyGift gift =
+        persistencePort
+            .findByUidAndStoreUid(giftUid, storeUid)
+            .orElseThrow(() -> new GiftNotFoundException(storeUid, giftUid));
     if (gift.getImageUrl() == null || gift.getImageUrl().isBlank()) {
       return Optional.empty();
     }
@@ -251,6 +251,9 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
   }
 
   private void deleteImageQuietly(String imageUrl) {
+    if (imageUrl == null || imageUrl.isBlank()) {
+      return;
+    }
     try {
       giftImageStoragePort.deleteImage(imageUrl);
     } catch (RuntimeException ex) {
@@ -263,21 +266,6 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
   }
 
   private void validateStoreOwnership(UUID storeUid, UUID callerUserId, String callerRole) {
-    if (ROLE_ADMIN.equalsIgnoreCase(callerRole)) {
-      return;
-    }
-    if (callerUserId == null) {
-      throw new StoreAccessDeniedException(
-          "Missing user identifier for modifying store " + storeUid);
-    }
-    UUID ownerUid =
-        storeVerificationPort
-            .findStoreOwnerUid(storeUid)
-            .orElseThrow(() -> new StoreNotFoundException(storeUid));
-
-    if (!ownerUid.equals(callerUserId)) {
-      throw new StoreAccessDeniedException(
-          "Access denied: you are not the owner of store " + storeUid);
-    }
+    StoreOwnershipValidator.validate(storeVerificationPort, storeUid, callerUserId, callerRole);
   }
 }
