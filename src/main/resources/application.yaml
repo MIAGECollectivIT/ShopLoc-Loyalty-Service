@@ -35,6 +35,11 @@ spring:
       enabled: true
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        spring.json.add.type.headers: false
     listener:
       observation-enabled: true
     consumer:
@@ -95,12 +100,13 @@ application:
       public-key: "${JWT_PUBLIC_KEY:}"
       private-key: "${JWT_PRIVATE_KEY:}"
       issuer: "shoploc-auth-service"
-      allowed-issuers: "${JWT_ALLOWED_ISSUERS:shoploc-auth-service,shoploc-sales-service,shoploc-loyalty-service}"
+      allowed-issuers: "${JWT_ALLOWED_ISSUERS:shoploc-auth-service,shoploc-sales-service,shoploc-loyalty-service,shoploc-observability-service}"
       expiration-ms: 86400000
     description: "Authenticate using a JWT Bearer token. Enter your token prefixed with 'Bearer ' or simply the token value."
   kafka:
     topics:
       transaction-approved: ${KAFKA_TOPIC_TRANSACTION_APPROVED:shoploc.transactions.approved}
+      loyalty-points-events: ${KAFKA_TOPIC_LOYALTY_POINTS_EVENTS:shoploc.loyalty.points-events}
 
 services:
   users:

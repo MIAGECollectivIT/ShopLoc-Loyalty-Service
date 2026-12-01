@@ -4,6 +4,7 @@ import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransaction;
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserPointsAccount;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.event.LoyaltyPointsEventPublisher;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.entity.UserPointsAccountJpaEntity;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.entity.UserPointsTransactionJpaEntity;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.mapper.UserPointsMapper;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +31,9 @@ public class UserPointsPersistenceAdapter implements UserPointsPersistencePort {
   private final SpringDataUserPointsAccountRepository accountRepository;
   private final SpringDataUserPointsTransactionRepository transactionRepository;
   private final UserPointsMapper mapper;
+
+  @Autowired(required = false)
+  private LoyaltyPointsEventPublisher pointsEventPublisher;
 
   @Override
   @Transactional(readOnly = true)
@@ -112,6 +117,10 @@ public class UserPointsPersistenceAdapter implements UserPointsPersistencePort {
   public PointsTransaction saveTransaction(Long accountId, PointsTransaction transaction) {
     UserPointsTransactionJpaEntity entity = mapper.toEntity(accountId, transaction);
     UserPointsTransactionJpaEntity saved = transactionRepository.save(entity);
-    return mapper.toDomain(saved);
+    PointsTransaction savedDomain = mapper.toDomain(saved);
+    if (pointsEventPublisher != null && savedDomain.storeUid() != null) {
+      pointsEventPublisher.publishAfterCommit(savedDomain);
+    }
+    return savedDomain;
   }
 }

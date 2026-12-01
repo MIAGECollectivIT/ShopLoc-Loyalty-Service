@@ -2,6 +2,7 @@ package fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persisten
 
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.entity.UserPointsTransactionJpaEntity;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -27,4 +28,13 @@ public interface SpringDataUserPointsTransactionRepository
           + "WHERE t.userId = :userId AND t.type = :type AND t.storeUid IS NOT NULL")
   Set<UUID> findDistinctStoreUidsByUserIdAndType(
       @Param("userId") String userId, @Param("type") PointsTransactionType type);
+
+  @Query(
+      "SELECT new fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence."
+          + "repository.AnonymizedPointsMovementRow("
+          + "t.storeUid, t.type, t.sourceType, t.points, t.createdAt) "
+          + "FROM UserPointsTransactionJpaEntity t "
+          + "WHERE t.storeUid IS NOT NULL AND t.createdAt >= :from AND t.createdAt < :to")
+  List<AnonymizedPointsMovementRow> findAnonymizedMovementsBetween(
+      @Param("from") Instant from, @Param("to") Instant to);
 }
