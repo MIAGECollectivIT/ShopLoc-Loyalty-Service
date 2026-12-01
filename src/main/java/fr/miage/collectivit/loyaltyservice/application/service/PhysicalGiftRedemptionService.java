@@ -2,6 +2,7 @@ package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.DuplicatePhysicalRedemptionException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.InsufficientLoyaltyPointsException;
+import fr.miage.collectivit.loyaltyservice.domain.exception.PriorPurchaseRequiredException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.UserNotVfpException;
 import fr.miage.collectivit.loyaltyservice.domain.model.PhysicalGiftRedemptionResult;
 import fr.miage.collectivit.loyaltyservice.domain.model.PhysicalGiftRedemptionResult.RedeemedGiftItem;
@@ -12,6 +13,7 @@ import fr.miage.collectivit.loyaltyservice.domain.model.UserVfpStatus;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsCommand;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsUseCase;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserVfpPersistencePort;
@@ -39,7 +41,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Slf4j
 @Service
-@SuppressWarnings({"PMD.LawOfDemeter", "PMD.ExcessiveImports"})
+@SuppressWarnings({
+  "PMD.LawOfDemeter",
+  "PMD.ExcessiveImports",
+  "PMD.CouplingBetweenObjects",
+  "PMD.ExcessiveParameterList"
+})
 public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase {
 
   private static final String SOURCE_TYPE_PHYSICAL_GIFT = "GIFT_REDEEM_PHYSICAL";
@@ -48,6 +55,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
   private final UserPointsPersistencePort userPointsPersistencePort;
   private final StoreVerificationPort storeVerificationPort;
   private final UserVfpPersistencePort userVfpPersistencePort;
+  private final SalesTransactionPort salesTransactionPort;
   private final SpringDataLoyaltyPointsHoldRepository holdRepository;
   private final TransactionTemplate transactionTemplate;
   private final Clock clock;
@@ -58,6 +66,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
       UserPointsPersistencePort userPointsPersistencePort,
       StoreVerificationPort storeVerificationPort,
       UserVfpPersistencePort userVfpPersistencePort,
+      @Autowired(required = false) SalesTransactionPort salesTransactionPort,
       SpringDataLoyaltyPointsHoldRepository holdRepository,
       TransactionTemplate transactionTemplate) {
     this(
@@ -65,6 +74,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         userPointsPersistencePort,
         storeVerificationPort,
         userVfpPersistencePort,
+        salesTransactionPort,
         holdRepository,
         transactionTemplate,
         Clock.systemUTC());
@@ -82,6 +92,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         storeVerificationPort,
         userVfpPersistencePort,
         null,
+        null,
         transactionTemplate,
         Clock.systemUTC());
   }
@@ -96,6 +107,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         loyaltyGiftPersistencePort,
         userPointsPersistencePort,
         storeVerificationPort,
+        null,
         null,
         null,
         transactionTemplate,
@@ -115,6 +127,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         storeVerificationPort,
         userVfpPersistencePort,
         null,
+        null,
         transactionTemplate,
         clock);
   }
@@ -124,6 +137,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
       UserPointsPersistencePort userPointsPersistencePort,
       StoreVerificationPort storeVerificationPort,
       UserVfpPersistencePort userVfpPersistencePort,
+      SalesTransactionPort salesTransactionPort,
       SpringDataLoyaltyPointsHoldRepository holdRepository,
       TransactionTemplate transactionTemplate,
       Clock clock) {
@@ -131,6 +145,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
     this.userPointsPersistencePort = userPointsPersistencePort;
     this.storeVerificationPort = storeVerificationPort;
     this.userVfpPersistencePort = userVfpPersistencePort;
+    this.salesTransactionPort = salesTransactionPort;
     this.holdRepository = holdRepository;
     this.transactionTemplate = transactionTemplate;
     this.clock = clock;
@@ -186,6 +201,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
 
     // Acquire row lock first so concurrent retries with the same idempotencyKey serialize safely.
     UserPointsAccount account = requireSufficientBalance(customerId, clientCode, totalCost);
+    verifyPriorPurchaseInStore(account.userId(), storeUid);
     if (resolved.hasVfpExclusive()) {
       boolean isActiveVfp =
           userVfpPersistencePort != null
@@ -301,6 +317,20 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
       return userPointsPersistencePort.findAccountByClientCodeForUpdate(clientCode);
     }
     return Optional.empty();
+  }
+
+  private void verifyPriorPurchaseInStore(String userId, UUID storeUid) {
+    boolean hasLocalEarn = userPointsPersistencePort.hasPriorPurchaseInStore(userId, storeUid);
+    if (hasLocalEarn) {
+      return;
+    }
+    boolean hasSalesPurchase =
+        salesTransactionPort != null
+            && salesTransactionPort.hasCustomerPurchasedInStore(userId, storeUid);
+    if (!hasSalesPurchase) {
+      throw new PriorPurchaseRequiredException(
+          "Un achat antérieur chez ce commerçant est requis pour débloquer un lot.");
+    }
   }
 
   private void validateStoreOwnership(UUID storeUid, UUID callerUserId, String callerRole) {
