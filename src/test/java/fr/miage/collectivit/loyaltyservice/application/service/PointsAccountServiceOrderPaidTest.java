@@ -91,14 +91,28 @@ class PointsAccountServiceOrderPaidTest {
     assertThat(savedAccount.balance()).isEqualByComparingTo(new BigDecimal("165.0"));
 
     ArgumentCaptor<PointsTransaction> txCaptor = ArgumentCaptor.forClass(PointsTransaction.class);
-    verify(userPointsPersistencePort).saveTransaction(eq(1L), txCaptor.capture());
-    PointsTransaction savedTx = txCaptor.getValue();
-    assertThat(savedTx.transactionReference()).isEqualTo("CMD-CC-20261118-001");
-    assertThat(savedTx.userId()).isEqualTo("user-123");
-    assertThat(savedTx.type()).isEqualTo(PointsTransactionType.EARN);
-    assertThat(savedTx.points()).isEqualByComparingTo(new BigDecimal("115.0"));
-    assertThat(savedTx.balanceAfter()).isEqualByComparingTo(new BigDecimal("165.0"));
-    assertThat(savedTx.sourceType()).isEqualTo("ORDER_CLICK_AND_COLLECT");
+    verify(userPointsPersistencePort, org.mockito.Mockito.times(2))
+        .saveTransaction(eq(1L), txCaptor.capture());
+    List<PointsTransaction> savedTxs = txCaptor.getAllValues();
+    assertThat(savedTxs).hasSize(2);
+
+    PointsTransaction txStore10 = savedTxs.get(0);
+    assertThat(txStore10.transactionReference()).startsWith("CMD-CC-20261118-001#");
+    assertThat(txStore10.storeUid()).isEqualTo(STORE_UID_10);
+    assertThat(txStore10.userId()).isEqualTo("user-123");
+    assertThat(txStore10.type()).isEqualTo(PointsTransactionType.EARN);
+    assertThat(txStore10.points()).isEqualByComparingTo(new BigDecimal("100.0"));
+    assertThat(txStore10.balanceAfter()).isEqualByComparingTo(new BigDecimal("150.0"));
+    assertThat(txStore10.sourceType()).isEqualTo("ORDER_CLICK_AND_COLLECT");
+
+    PointsTransaction txStore20 = savedTxs.get(1);
+    assertThat(txStore20.transactionReference()).startsWith("CMD-CC-20261118-001#");
+    assertThat(txStore20.storeUid()).isEqualTo(STORE_UID_20);
+    assertThat(txStore20.userId()).isEqualTo("user-123");
+    assertThat(txStore20.type()).isEqualTo(PointsTransactionType.EARN);
+    assertThat(txStore20.points()).isEqualByComparingTo(new BigDecimal("15.0"));
+    assertThat(txStore20.balanceAfter()).isEqualByComparingTo(new BigDecimal("165.0"));
+    assertThat(txStore20.sourceType()).isEqualTo("ORDER_CLICK_AND_COLLECT");
   }
 
   @Test
