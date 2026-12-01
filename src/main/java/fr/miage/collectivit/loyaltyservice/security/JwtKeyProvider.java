@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.JwtParserBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
@@ -21,7 +20,9 @@ import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import javax.crypto.SecretKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,9 @@ public class JwtKeyProvider {
   @Value("${application.security.jwt.issuer:}")
   private String expectedIssuer;
 
+  @Value("${application.security.jwt.allowed-issuers:}")
+  private String allowedIssuersRaw;
+
   private volatile JwtParser rsaParser;
   private volatile JwtParser hmacParser;
 
@@ -84,7 +88,7 @@ public class JwtKeyProvider {
       if (decoded.length > MIN_RSA_KEY_BYTES) {
         KeyFactory keyFactory = KeyFactory.getInstance(RSA_ALGORITHM);
         PublicKey publicKey = keyFactory.generatePublic(new X509EncodedKeySpec(decoded));
-        this.rsaParser = applyIssuerRequirement(Jwts.parser().verifyWith(publicKey)).build();
+        this.rsaParser = Jwts.parser().verifyWith(publicKey).build();
         if (log.isInfoEnabled()) {
           log.info("JWT Validator initialized with asymmetric RSA public key (RS256).");
         }
@@ -109,7 +113,7 @@ public class JwtKeyProvider {
         keyBytes = trimmed.getBytes(StandardCharsets.UTF_8);
       }
       SecretKey secretKey = Keys.hmacShaKeyFor(keyBytes);
-      this.hmacParser = applyIssuerRequirement(Jwts.parser().verifyWith(secretKey)).build();
+      this.hmacParser = Jwts.parser().verifyWith(secretKey).build();
       if (log.isInfoEnabled()) {
         log.info("JWT Validator initialized with HMAC symmetric key support.");
       }
@@ -120,11 +124,31 @@ public class JwtKeyProvider {
     }
   }
 
-  private JwtParserBuilder applyIssuerRequirement(JwtParserBuilder builder) {
-    if (expectedIssuer != null && !expectedIssuer.isBlank()) {
-      return builder.requireIssuer(expectedIssuer.trim());
+  private void validateIssuer(Claims claims) {
+    Set<String> allowedIssuers = resolveAllowedIssuers();
+    if (allowedIssuers.isEmpty()) {
+      return;
     }
-    return builder;
+    String tokenIssuer = claims.getIssuer();
+    if (tokenIssuer == null || !allowedIssuers.contains(tokenIssuer.trim())) {
+      throw new SecurityException("Invalid or expired JWT token: unauthorized issuer.");
+    }
+  }
+
+  private Set<String> resolveAllowedIssuers() {
+    Set<String> issuers = new HashSet<>();
+    if (expectedIssuer != null && !expectedIssuer.isBlank()) {
+      issuers.add(expectedIssuer.trim());
+    }
+    if (allowedIssuersRaw != null && !allowedIssuersRaw.isBlank()) {
+      for (String raw : allowedIssuersRaw.split(",")) {
+        String trimmed = raw.trim();
+        if (!trimmed.isEmpty()) {
+          issuers.add(trimmed);
+        }
+      }
+    }
+    return issuers;
   }
 
   public synchronized void fetchPublicKeyFromUsersService() {
@@ -188,12 +212,16 @@ public class JwtKeyProvider {
 
     Optional<Claims> claimsOpt = tryParseWithRsa(token);
     if (claimsOpt.isPresent()) {
-      return claimsOpt.get();
+      Claims claims = claimsOpt.get();
+      validateIssuer(claims);
+      return claims;
     }
 
     claimsOpt = tryParseWithHmac(token);
     if (claimsOpt.isPresent()) {
-      return claimsOpt.get();
+      Claims claims = claimsOpt.get();
+      validateIssuer(claims);
+      return claims;
     }
 
     throw new SecurityException("No valid key available to verify JWT token.");
