@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.PhysicalGiftRedemptionRequest;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.PhysicalGiftRedemptionRequest.PhysicalGiftRedemptionItemRequest;
@@ -52,6 +53,7 @@ class PhysicalGiftRedemptionControllerIntegrationTest {
   @Autowired private SpringDataUserPointsTransactionRepository transactionRepository;
 
   @MockitoBean private StoreVerificationPort storeVerificationPort;
+  @MockitoBean private SalesTransactionPort salesTransactionPort;
 
   private final ObjectMapper objectMapper = new ObjectMapper();
   private MockMvc mockMvc;
@@ -92,6 +94,8 @@ class PhysicalGiftRedemptionControllerIntegrationTest {
     when(storeVerificationPort.findStoreOwnerUid(storeUid)).thenReturn(Optional.of(merchantUid));
     when(storeVerificationPort.findStoreName(storeUid))
         .thenReturn(Optional.of("Burger King Lille"));
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
 
     LoyaltyGiftJpaEntity gift1 =
         giftRepository.save(
@@ -174,6 +178,8 @@ class PhysicalGiftRedemptionControllerIntegrationTest {
     when(storeVerificationPort.findStoreOwnerUid(storeUid)).thenReturn(Optional.of(merchantUid));
     when(storeVerificationPort.findStoreName(storeUid))
         .thenReturn(Optional.of("Burger King Lille"));
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
 
     LoyaltyGiftJpaEntity gift =
         giftRepository.save(
@@ -248,6 +254,8 @@ class PhysicalGiftRedemptionControllerIntegrationTest {
     when(storeVerificationPort.findStoreOwnerUid(storeUid)).thenReturn(Optional.of(merchantUid));
     when(storeVerificationPort.findStoreName(storeUid))
         .thenReturn(Optional.of("Burger King Lille"));
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(true);
 
     LoyaltyGiftJpaEntity gift =
         giftRepository.save(
@@ -301,5 +309,59 @@ class PhysicalGiftRedemptionControllerIntegrationTest {
 
     assertThat(accountRepository.findByUserId(customerUid).orElseThrow().getBalance())
         .isEqualByComparingTo("75.0");
+  }
+
+  @Test
+  @DisplayName("Should return 403 Forbidden when customer has no prior purchase in store")
+  void shouldReturnForbiddenWhenNoPriorPurchaseInStore() throws Exception {
+    UUID storeUid = UUID.randomUUID();
+    UUID merchantUid = UUID.randomUUID();
+    String customerUid = UUID.randomUUID().toString();
+
+    when(storeVerificationPort.findStoreOwnerUid(storeUid)).thenReturn(Optional.of(merchantUid));
+    when(storeVerificationPort.findStoreName(storeUid))
+        .thenReturn(Optional.of("Burger King Lille"));
+    when(salesTransactionPort.hasCustomerPurchasedInStore(customerUid, storeUid)).thenReturn(false);
+
+    LoyaltyGiftJpaEntity gift =
+        giftRepository.save(
+            LoyaltyGiftJpaEntity.builder()
+                .uid(UUID.randomUUID())
+                .storeUid(storeUid)
+                .name("Mug")
+                .pointsCost(25)
+                .stock(2)
+                .active(true)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build());
+
+    accountRepository.save(
+        UserPointsAccountJpaEntity.builder()
+            .userId(customerUid)
+            .clientCode("CL95009")
+            .balance(new BigDecimal("100.0"))
+            .createdAt(Instant.now())
+            .updatedAt(Instant.now())
+            .build());
+
+    PhysicalGiftRedemptionRequest request =
+        new PhysicalGiftRedemptionRequest(
+            customerUid,
+            "CL95009",
+            List.of(new PhysicalGiftRedemptionItemRequest(gift.getUid(), 1)));
+
+    mockMvc
+        .perform(
+            post("/v1/loyalty/stores/" + storeUid + "/gifts/physical-redemption")
+                .header(
+                    HttpHeaders.AUTHORIZATION, "Bearer " + generateToken("MERCHANT", merchantUid))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").exists());
+
+    assertThat(accountRepository.findByUserId(customerUid).orElseThrow().getBalance())
+        .isEqualByComparingTo("100.0");
   }
 }
