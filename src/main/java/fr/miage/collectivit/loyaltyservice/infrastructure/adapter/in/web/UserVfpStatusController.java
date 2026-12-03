@@ -47,7 +47,7 @@ public class UserVfpStatusController {
   private final CallerAccessGuard callerAccessGuard;
 
   @GetMapping("/{userId}/vfp-status")
-  @RequiresRole({"CLIENT", "ADMIN"})
+  @RequiresRole({"CLIENT", "MERCHANT", "ADMIN"})
   @Operation(
       summary = "Consulter le statut VFP actif d'un utilisateur",
       description =

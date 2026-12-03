@@ -44,7 +44,7 @@ public class UserPointsPersistenceAdapter implements UserPointsPersistencePort {
   @Override
   @Transactional(readOnly = true)
   public Optional<UserPointsAccount> findAccountByClientCode(String clientCode) {
-    return accountRepository.findByClientCode(clientCode).map(mapper::toDomain);
+    return accountRepository.findByClientCodeIgnoreCase(clientCode).map(mapper::toDomain);
   }
 
   @Override

@@ -37,7 +37,7 @@ public class VfpDailyEligibilityController {
   private final CallerAccessGuard callerAccessGuard;
 
   @GetMapping
-  @RequiresRole({"CLIENT", "ADMIN"})
+  @RequiresRole({"CLIENT", "MERCHANT", "ADMIN"})
   @Operation(
       summary = "Consulter l'éligibilité journalière aux avantages VFP",
       description =

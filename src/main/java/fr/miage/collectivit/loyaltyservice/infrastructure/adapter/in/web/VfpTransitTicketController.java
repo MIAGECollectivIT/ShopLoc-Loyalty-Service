@@ -40,7 +40,7 @@ public class VfpTransitTicketController {
   private final CallerAccessGuard callerAccessGuard;
 
   @PostMapping
-  @RequiresRole({"CLIENT", "ADMIN"})
+  @RequiresRole({"CLIENT", "MERCHANT", "ADMIN"})
   @Operation(
       summary = "Activer et obtenir un titre de transport gratuit VFP",
       description =
