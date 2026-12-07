@@ -1,6 +1,8 @@
 package fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web;
 
 import fr.miage.collectivit.loyaltyservice.domain.port.in.GetGiftCatalogQuery;
+import fr.miage.collectivit.loyaltyservice.domain.port.in.PublicGiftCatalogCriteria;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.GiftCatalogSummaryResponse;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.GiftResponse;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.PageResponse;
 import fr.miage.collectivit.loyaltyservice.security.PublicEndpoint;
@@ -61,11 +63,12 @@ public class PublicGiftCatalogController {
 
   @GetMapping("/page")
   @Operation(
-      summary = "Consulter le catalogue global des cadeaux actifs (paginé)",
+      summary = "Consulter le catalogue global des cadeaux actifs (paginé, filtré et trié)",
       description =
-          "Retourne la page publique des cadeaux fidélité actifs avec informations commerçant, filtrable par commerce et catégorie.")
+          "Retourne une page du catalogue public des cadeaux fidélité actifs, filtrable par commerce, catégorie, exclusivité VFP, recherche, stock et budget points.")
   @ApiResponses(
       value = {@ApiResponse(responseCode = "200", description = "Page des cadeaux récupérée")})
+  @SuppressWarnings("PMD.ExcessiveParameterList")
   public ResponseEntity<PageResponse<GiftResponse>> getPublicGiftsPage(
       @Parameter(
               description = "Identifiant UUID optionnel d'un commerce partenaire",
@@ -77,19 +80,59 @@ public class PublicGiftCatalogController {
               example = "Restauration")
           @RequestParam(required = false)
           String category,
+      @Parameter(
+              description =
+                  "Filtrer par exclusivité VFP (false = cadeaux standards, true = privilèges VFP)",
+              example = "false")
+          @RequestParam(required = false)
+          Boolean vfpExclusive,
+      @Parameter(description = "Recherche textuelle sur nom, description, commerce ou catégorie")
+          @RequestParam(required = false)
+          String query,
+      @Parameter(description = "Ne retourner que les cadeaux en stock")
+          @RequestParam(required = false, defaultValue = "false")
+          boolean inStockOnly,
+      @Parameter(description = "Coût maximum en points (pour le filtre Accessibles)")
+          @RequestParam(required = false)
+          @Min(0)
+          Integer maxPoints,
+      @Parameter(description = "Tri (default, points-asc, points-desc, name)", example = "default")
+          @RequestParam(required = false, defaultValue = "default")
+          String sort,
       @Parameter(description = "Numéro de page (0-indexé)", example = "0")
           @RequestParam(required = false, defaultValue = "0")
           @Min(0)
           int page,
-      @Parameter(description = "Taille de la page", example = "20")
+      @Parameter(description = "Taille de la page", example = "9")
           @RequestParam(required = false, defaultValue = "20")
           @Min(1)
           @Max(100)
           int size) {
+    PublicGiftCatalogCriteria criteria =
+        new PublicGiftCatalogCriteria(
+            storeUid, category, vfpExclusive, query, inStockOnly, maxPoints, sort);
     List<GiftResponse> responses =
-        getGiftCatalogQuery.getPublicCatalog(storeUid, category).stream()
+        getGiftCatalogQuery.getPublicCatalog(criteria).stream()
             .map(GiftResponse::fromCatalogItem)
             .toList();
     return ResponseEntity.ok(PageResponse.of(responses, page, size));
+  }
+
+  @GetMapping("/summary")
+  @Operation(
+      summary = "Compteurs du catalogue public (standards, VFP et accessibles)",
+      description =
+          "Retourne le nombre de cadeaux standards, exclusifs VFP et accessibles selon les filtres courants.")
+  @ApiResponses(value = {@ApiResponse(responseCode = "200", description = "Compteurs récupérés")})
+  public ResponseEntity<GiftCatalogSummaryResponse> getPublicGiftsSummary(
+      @RequestParam(required = false) UUID storeUid,
+      @RequestParam(required = false) String category,
+      @RequestParam(required = false) String query,
+      @RequestParam(required = false, defaultValue = "false") boolean inStockOnly,
+      @RequestParam(required = false) @Min(0) Integer maxPoints) {
+    return ResponseEntity.ok(
+        GiftCatalogSummaryResponse.fromDomain(
+            getGiftCatalogQuery.getPublicCatalogSummary(
+                storeUid, category, query, inStockOnly, maxPoints)));
   }
 }

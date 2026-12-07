@@ -234,4 +234,99 @@ class PublicGiftCatalogControllerIntegrationTest {
         .andExpect(jsonPath("$.last").value(false))
         .andExpect(jsonPath("$.content.length()").value(1));
   }
+
+  @Test
+  @DisplayName(
+      "GET /v1/loyalty/gifts/page -> should filter by vfpExclusive, query, inStockOnly, maxPoints and sort 9 by 9")
+  void shouldPaginateAndFilterStandardAndVfpGifts() throws Exception {
+    for (int i = 1; i <= 11; i++) {
+      LoyaltyGiftJpaEntity standard =
+          buildGift(
+              STORE_UID_10,
+              String.format("Cadeau Standard %02d", i),
+              "Description standard",
+              i * 10,
+              i == 1 ? 0 : 5,
+              null,
+              true);
+      standard.setVfpExclusive(false);
+      giftRepository.save(standard);
+    }
+
+    for (int i = 1; i <= 10; i++) {
+      LoyaltyGiftJpaEntity vfp =
+          buildGift(
+              STORE_UID_20,
+              String.format("Privilege VFP %02d", i),
+              "Description VFP",
+              i * 25,
+              3,
+              null,
+              true);
+      vfp.setVfpExclusive(true);
+      giftRepository.save(vfp);
+    }
+
+    // Standard tab: page 0 (9 items) and page 1 (2 items)
+    mockMvc
+        .perform(
+            get("/v1/loyalty/gifts/page")
+                .param("vfpExclusive", "false")
+                .param("sort", "points-asc")
+                .param("page", "0")
+                .param("size", "9"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.content.length()").value(9))
+        .andExpect(jsonPath("$.totalElements").value(11))
+        .andExpect(jsonPath("$.totalPages").value(2))
+        .andExpect(jsonPath("$.last").value(false))
+        .andExpect(jsonPath("$.content[0].name").value("Cadeau Standard 01"));
+
+    mockMvc
+        .perform(
+            get("/v1/loyalty/gifts/page")
+                .param("vfpExclusive", "false")
+                .param("sort", "points-asc")
+                .param("page", "1")
+                .param("size", "9"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.content.length()").value(2))
+        .andExpect(jsonPath("$.last").value(true))
+        .andExpect(jsonPath("$.content[0].name").value("Cadeau Standard 10"));
+
+    // VFP tab: page 0 (9 items) + points-desc + maxPoints
+    mockMvc
+        .perform(
+            get("/v1/loyalty/gifts/page")
+                .param("vfpExclusive", "true")
+                .param("maxPoints", "100")
+                .param("sort", "points-desc")
+                .param("page", "0")
+                .param("size", "9"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalElements").value(4))
+        .andExpect(jsonPath("$.content[0].name").value("Privilege VFP 04"));
+
+    // Standard inStockOnly + query
+    mockMvc
+        .perform(
+            get("/v1/loyalty/gifts/page")
+                .param("vfpExclusive", "false")
+                .param("inStockOnly", "true")
+                .param("query", "Boulangerie")
+                .param("page", "0")
+                .param("size", "9"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalElements").value(10));
+
+    // Summary counts
+    mockMvc
+        .perform(get("/v1/loyalty/gifts/summary").param("maxPoints", "50"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.standardCount").value(11))
+        .andExpect(jsonPath("$.vfpCount").value(10))
+        // Standard <= 50 in stock: 20,30,40,50 (4 items, 10 has stock=0); VFP <= 50 in stock: 25,50
+        // (2 items)
+        .andExpect(jsonPath("$.accessibleCount").value(6));
+  }
 }
