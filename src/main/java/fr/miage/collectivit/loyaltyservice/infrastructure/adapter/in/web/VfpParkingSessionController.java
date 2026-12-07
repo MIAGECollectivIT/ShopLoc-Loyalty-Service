@@ -45,7 +45,7 @@ public class VfpParkingSessionController {
   private final CallerAccessGuard callerAccessGuard;
 
   @PostMapping
-  @RequiresRole({"CLIENT", "ADMIN"})
+  @RequiresRole({"CLIENT", "MERCHANT", "ADMIN"})
   @Operation(
       summary = "Activer et acquitter une session de stationnement gratuit VFP",
       description =

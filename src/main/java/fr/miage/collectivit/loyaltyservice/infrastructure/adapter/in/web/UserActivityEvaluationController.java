@@ -41,7 +41,7 @@ public class UserActivityEvaluationController {
   private final CallerAccessGuard callerAccessGuard;
 
   @GetMapping("/{userId}/activity-evaluation")
-  @RequiresRole({"CLIENT", "ADMIN"})
+  @RequiresRole({"CLIENT", "MERCHANT", "ADMIN"})
   @Operation(
       summary = "Consulter l'évaluation d'activité sur fenêtre glissante",
       description =

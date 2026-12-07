@@ -20,10 +20,11 @@ public interface SpringDataUserPointsAccountRepository
   @Query("SELECT a FROM UserPointsAccountJpaEntity a WHERE a.userId = :userId")
   Optional<UserPointsAccountJpaEntity> findByUserIdForUpdate(@Param("userId") String userId);
 
-  Optional<UserPointsAccountJpaEntity> findByClientCode(String clientCode);
+  Optional<UserPointsAccountJpaEntity> findByClientCodeIgnoreCase(String clientCode);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query("SELECT a FROM UserPointsAccountJpaEntity a WHERE a.clientCode = :clientCode")
+  @Query(
+      "SELECT a FROM UserPointsAccountJpaEntity a WHERE UPPER(a.clientCode) = UPPER(:clientCode)")
   Optional<UserPointsAccountJpaEntity> findByClientCodeForUpdate(
       @Param("clientCode") String clientCode);
 }

@@ -13,6 +13,7 @@ import fr.miage.collectivit.loyaltyservice.domain.exception.DuplicatePhysicalRed
 import fr.miage.collectivit.loyaltyservice.domain.exception.GiftNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.InsufficientLoyaltyPointsException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.InvalidGiftException;
+import fr.miage.collectivit.loyaltyservice.domain.exception.PriorPurchaseRequiredException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.StoreAccessDeniedException;
 import fr.miage.collectivit.loyaltyservice.domain.exception.UserNotVfpException;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
@@ -24,6 +25,7 @@ import fr.miage.collectivit.loyaltyservice.domain.model.UserVfpStatus;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsCommand;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsCommand.GiftSelectionItem;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserVfpPersistencePort;
@@ -54,6 +56,7 @@ class PhysicalGiftRedemptionServiceTest {
   @Mock private UserPointsPersistencePort userPointsPersistencePort;
   @Mock private StoreVerificationPort storeVerificationPort;
   @Mock private UserVfpPersistencePort userVfpPersistencePort;
+  @Mock private SalesTransactionPort salesTransactionPort;
 
   private PhysicalGiftRedemptionService service;
 
@@ -65,6 +68,8 @@ class PhysicalGiftRedemptionServiceTest {
             userPointsPersistencePort,
             storeVerificationPort,
             userVfpPersistencePort,
+            salesTransactionPort,
+            null,
             null,
             Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
     lenient()
@@ -73,6 +78,9 @@ class PhysicalGiftRedemptionServiceTest {
     lenient()
         .when(storeVerificationPort.findStoreName(STORE_UID))
         .thenReturn(Optional.of("Burger King Lille"));
+    lenient()
+        .when(userPointsPersistencePort.hasPriorPurchaseInStore(any(), eq(STORE_UID)))
+        .thenReturn(true);
   }
 
   @Test
@@ -359,5 +367,70 @@ class PhysicalGiftRedemptionServiceTest {
 
     assertThat(result.pointsDeducted()).isEqualByComparingTo("50.0");
     assertThat(result.remainingBalance()).isEqualByComparingTo("50.0");
+  }
+
+  @Test
+  @DisplayName(
+      "Should reject physical gift redemption when customer has no prior purchase in store")
+  void shouldRejectRedemptionWhenNoPriorPurchaseInStore() {
+    UUID giftUid = UUID.randomUUID();
+    LoyaltyGift gift =
+        new LoyaltyGift(
+            1L, giftUid, STORE_UID, "Mug ShopLoc", null, 30, 5, null, true, FIXED_NOW, FIXED_NOW);
+    when(loyaltyGiftPersistencePort.findByUidAndStoreUid(giftUid, STORE_UID))
+        .thenReturn(Optional.of(gift));
+
+    UserPointsAccount existing =
+        new UserPointsAccount(
+            10L, "cust-uuid-2", "CL95002", new BigDecimal("100.0"), FIXED_NOW, FIXED_NOW);
+    when(userPointsPersistencePort.findAccountByUserIdForUpdate("cust-uuid-2"))
+        .thenReturn(Optional.of(existing));
+    when(userPointsPersistencePort.hasPriorPurchaseInStore("cust-uuid-2", STORE_UID))
+        .thenReturn(false);
+    when(salesTransactionPort.hasCustomerPurchasedInStore("cust-uuid-2", STORE_UID))
+        .thenReturn(false);
+
+    RedeemPhysicalGiftsCommand command =
+        new RedeemPhysicalGiftsCommand(
+            "cust-uuid-2", "CL95002", List.of(new GiftSelectionItem(giftUid, 1)), null);
+
+    assertThatThrownBy(() -> service.redeemPhysicalGifts(STORE_UID, command, OWNER_UID, "MERCHANT"))
+        .isInstanceOf(PriorPurchaseRequiredException.class)
+        .hasMessageContaining("achat antérieur");
+
+    verify(userPointsPersistencePort, never()).saveAccount(any());
+  }
+
+  @Test
+  @DisplayName("Should allow physical gift redemption when SalesService confirms prior purchase")
+  void shouldAllowRedemptionWhenSalesServiceConfirmsPriorPurchase() {
+    UUID giftUid = UUID.randomUUID();
+    LoyaltyGift gift =
+        new LoyaltyGift(
+            1L, giftUid, STORE_UID, "Mug ShopLoc", null, 30, 5, null, true, FIXED_NOW, FIXED_NOW);
+    when(loyaltyGiftPersistencePort.findByUidAndStoreUid(giftUid, STORE_UID))
+        .thenReturn(Optional.of(gift));
+
+    UserPointsAccount existing =
+        new UserPointsAccount(
+            10L, "cust-uuid-3", "CL95003", new BigDecimal("100.0"), FIXED_NOW, FIXED_NOW);
+    when(userPointsPersistencePort.findAccountByUserIdForUpdate("cust-uuid-3"))
+        .thenReturn(Optional.of(existing));
+    when(userPointsPersistencePort.hasPriorPurchaseInStore("cust-uuid-3", STORE_UID))
+        .thenReturn(false);
+    when(salesTransactionPort.hasCustomerPurchasedInStore("cust-uuid-3", STORE_UID))
+        .thenReturn(true);
+    when(userPointsPersistencePort.saveAccount(any()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    RedeemPhysicalGiftsCommand command =
+        new RedeemPhysicalGiftsCommand(
+            "cust-uuid-3", "CL95003", List.of(new GiftSelectionItem(giftUid, 1)), null);
+
+    PhysicalGiftRedemptionResult result =
+        service.redeemPhysicalGifts(STORE_UID, command, OWNER_UID, "MERCHANT");
+
+    assertThat(result.pointsDeducted()).isEqualByComparingTo("30.0");
+    assertThat(result.remainingBalance()).isEqualByComparingTo("70.0");
   }
 }

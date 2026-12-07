@@ -35,7 +35,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Slf4j
 @Service
-@SuppressWarnings({"PMD.GodClass", "PMD.TooManyMethods", "PMD.ExcessiveImports"})
+@SuppressWarnings({
+  "PMD.GodClass",
+  "PMD.TooManyMethods",
+  "PMD.ExcessiveImports",
+  "PMD.CouplingBetweenObjects",
+  "PMD.CyclomaticComplexity"
+})
 public class PointsAccountService
     implements ConfigureMerchantLoyaltyRateUseCase,
         GetMerchantLoyaltyRateQuery,
@@ -177,43 +183,72 @@ public class PointsAccountService
       loyaltyPointsHoldService.commitHold(event);
     }
 
-    String resolvedSingleStoreName = resolveSingleOrderStoreName(event);
+    java.util.Map<UUID, String> resolvedStoreNames = resolveOrderStoreNames(event);
 
     executeInTransaction(
         () -> {
-          if (isTransactionAlreadyProcessed(orderRef)) {
+          if (isOrderAlreadyProcessed(orderRef, event)) {
             return null;
           }
 
-          BigDecimal totalPointsEarned = computeOrderPoints(event);
+          java.util.List<StoreEarnedPoints> perStorePoints = computePerStorePoints(event);
+          BigDecimal totalPointsEarned =
+              perStorePoints.stream()
+                  .map(StoreEarnedPoints::points)
+                  .reduce(BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP), BigDecimal::add);
           if (totalPointsEarned.compareTo(BigDecimal.ZERO) <= 0) {
             return null;
           }
 
-          creditOrderPaidPoints(event, totalPointsEarned, resolvedSingleStoreName);
+          creditOrderPaidPoints(event, perStorePoints, totalPointsEarned, resolvedStoreNames);
           return null;
         });
   }
 
-  private String resolveSingleOrderStoreName(OrderPaidKafkaEvent event) {
-    if (event.stores() != null && event.stores().size() == 1) {
-      StoreOrderBreakdown singleStore = event.stores().get(0);
-      if (singleStore.storeName() != null) {
-        return singleStore.storeName();
-      }
-      return resolveStoreName(singleStore.storeUid());
+  private boolean isOrderAlreadyProcessed(String orderRef, OrderPaidKafkaEvent event) {
+    if (isTransactionAlreadyProcessed(orderRef)) {
+      return true;
     }
-    return "Multi-commerces";
+    if (event.stores() == null || event.stores().size() < MIN_BATCH_RATE_QUERY_SIZE) {
+      return false;
+    }
+    return event.stores().stream()
+        .filter(b -> b != null && b.storeUid() != null)
+        .map(b -> buildSplitTransactionReference(orderRef, b.storeUid()))
+        .anyMatch(this::isTransactionAlreadyProcessed);
   }
 
-  private BigDecimal computeOrderPoints(OrderPaidKafkaEvent event) {
+  private java.util.Map<UUID, String> resolveOrderStoreNames(OrderPaidKafkaEvent event) {
+    java.util.Map<UUID, String> names = new java.util.HashMap<>();
+    if (event.stores() == null) {
+      return names;
+    }
+    for (StoreOrderBreakdown store : event.stores()) {
+      if (store != null && store.storeUid() != null) {
+        String name =
+            hasText(store.storeName()) ? store.storeName() : resolveStoreName(store.storeUid());
+        names.put(store.storeUid(), name);
+      }
+    }
+    return names;
+  }
+
+  private static final int MIN_BATCH_RATE_QUERY_SIZE = 2;
+  private static final int MAX_TX_REF_LENGTH = 64;
+  private static final int SHORT_UUID_PREFIX_LENGTH = 8;
+
+  private java.util.List<StoreEarnedPoints> computePerStorePoints(OrderPaidKafkaEvent event) {
     if (event.stores() != null && !event.stores().isEmpty()) {
-      return computeStoresBreakdownPoints(event);
+      return computeStoresBreakdownPerStore(event);
     }
     if (event.totalAmount() != null) {
-      return calculatePoints(event.totalAmount(), DEFAULT_EURO_AMOUNT, DEFAULT_POINTS_REWARD);
+      BigDecimal pts =
+          calculatePoints(event.totalAmount(), DEFAULT_EURO_AMOUNT, DEFAULT_POINTS_REWARD);
+      if (pts.compareTo(BigDecimal.ZERO) > 0) {
+        return java.util.List.of(new StoreEarnedPoints(null, "Commande Click & Collect", pts));
+      }
     }
-    return BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP);
+    return java.util.List.of();
   }
 
   private boolean hasGiftPoints(OrderPaidKafkaEvent event) {
@@ -221,43 +256,72 @@ public class PointsAccountService
         || (event.gifts() != null && !event.gifts().isEmpty());
   }
 
-  private static final int MIN_BATCH_RATE_QUERY_SIZE = 2;
+  private java.util.List<StoreEarnedPoints> computeStoresBreakdownPerStore(
+      OrderPaidKafkaEvent event) {
+    java.util.Map<UUID, MerchantLoyaltyRate> batchRates = loadBatchRates(event.stores());
+    java.util.Map<UUID, BigDecimal> pointsByStore = new java.util.LinkedHashMap<>();
+    java.util.Map<UUID, String> namesByStore = new java.util.HashMap<>();
 
-  private BigDecimal computeStoresBreakdownPoints(OrderPaidKafkaEvent event) {
+    for (StoreOrderBreakdown store : event.stores()) {
+      accumulateStoreBreakdown(store, batchRates, pointsByStore, namesByStore);
+    }
+
+    return pointsByStore.entrySet().stream()
+        .map(e -> new StoreEarnedPoints(e.getKey(), namesByStore.get(e.getKey()), e.getValue()))
+        .toList();
+  }
+
+  private java.util.Map<UUID, MerchantLoyaltyRate> loadBatchRates(
+      java.util.List<StoreOrderBreakdown> stores) {
     java.util.List<UUID> storeUids =
-        event.stores().stream()
+        stores.stream()
             .filter(s -> s != null && s.storeUid() != null)
             .map(StoreOrderBreakdown::storeUid)
             .distinct()
             .toList();
-
     java.util.Map<UUID, MerchantLoyaltyRate> batchRates = new java.util.HashMap<>();
     if (storeUids.size() >= MIN_BATCH_RATE_QUERY_SIZE) {
       for (MerchantLoyaltyRate r : persistencePort.findByStoreUidIn(storeUids)) {
         batchRates.put(r.getStoreUid(), r);
       }
     }
+    return batchRates;
+  }
 
-    BigDecimal total = BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP);
-    for (StoreOrderBreakdown store : event.stores()) {
-      if (store != null && store.storeUid() != null && store.amount() != null) {
-        MerchantLoyaltyRate rate =
-            batchRates.containsKey(store.storeUid())
-                ? batchRates.get(store.storeUid())
-                : resolveStoreRate(store.storeUid());
-        BigDecimal points =
-            calculatePoints(store.amount(), rate.getEuroAmount(), rate.getPointsReward());
-        total = total.add(points);
-      }
+  private void accumulateStoreBreakdown(
+      StoreOrderBreakdown store,
+      java.util.Map<UUID, MerchantLoyaltyRate> batchRates,
+      java.util.Map<UUID, BigDecimal> pointsByStore,
+      java.util.Map<UUID, String> namesByStore) {
+    if (store == null || store.storeUid() == null || store.amount() == null) {
+      return;
     }
-    return total;
+    MerchantLoyaltyRate rate =
+        batchRates.getOrDefault(store.storeUid(), resolveStoreRate(store.storeUid()));
+    BigDecimal points =
+        calculatePoints(store.amount(), rate.getEuroAmount(), rate.getPointsReward());
+    if (points.compareTo(BigDecimal.ZERO) <= 0) {
+      return;
+    }
+    pointsByStore.merge(store.storeUid(), points, BigDecimal::add);
+    if (hasText(store.storeName())) {
+      namesByStore.putIfAbsent(store.storeUid(), store.storeName());
+    }
   }
 
   private void creditOrderPaidPoints(
-      OrderPaidKafkaEvent event, BigDecimal totalPointsEarned, String preResolvedSingleStoreName) {
+      OrderPaidKafkaEvent event,
+      java.util.List<StoreEarnedPoints> perStorePoints,
+      BigDecimal totalPointsEarned,
+      java.util.Map<UUID, String> resolvedStoreNames) {
     String customerId = hasText(event.customerId()) ? event.customerId().trim() : null;
     String clientCode = hasText(event.clientCode()) ? event.clientCode().trim() : null;
     Optional<UserPointsAccount> existingAccountOpt = findExistingAccount(customerId, clientCode);
+
+    BigDecimal previousBalance =
+        existingAccountOpt
+            .map(UserPointsAccount::balance)
+            .orElse(BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP));
 
     Instant now = event.timestamp() != null ? event.timestamp() : Instant.now();
     UserPointsAccount accountToSave =
@@ -265,45 +329,59 @@ public class PointsAccountService
 
     if (userPointsPersistencePort != null) {
       UserPointsAccount savedAccount = userPointsPersistencePort.saveAccount(accountToSave);
-      recordOrderPaidPointsCredit(
-          savedAccount,
-          event,
-          totalPointsEarned,
-          accountToSave.balance(),
-          preResolvedSingleStoreName,
-          now);
+      recordOrderPaidPointsCredits(
+          savedAccount, event, perStorePoints, previousBalance, resolvedStoreNames, now);
     }
   }
 
-  private void recordOrderPaidPointsCredit(
+  private void recordOrderPaidPointsCredits(
       UserPointsAccount savedAccount,
       OrderPaidKafkaEvent event,
-      BigDecimal pointsEarned,
-      BigDecimal newBalance,
-      String preResolvedSingleStoreName,
+      java.util.List<StoreEarnedPoints> perStorePoints,
+      BigDecimal startingBalance,
+      java.util.Map<UUID, String> resolvedStoreNames,
       Instant now) {
     String orderRef = event.orderReference().trim();
-    UUID storeUid = null;
-    String storeName = "Multi-commerces";
-    if (event.stores() != null && event.stores().size() == 1) {
-      StoreOrderBreakdown singleStore = event.stores().get(0);
-      storeUid = singleStore.storeUid();
-      storeName = preResolvedSingleStoreName;
-    } else if (event.stores() != null && event.stores().size() > 1) {
-      storeName = "Multi-commerces (" + event.stores().size() + ")";
+    boolean multiStore = perStorePoints.size() >= MIN_BATCH_RATE_QUERY_SIZE;
+    BigDecimal runningBalance = startingBalance;
+
+    for (StoreEarnedPoints entry : perStorePoints) {
+      runningBalance = runningBalance.add(entry.points()).setScale(1, RoundingMode.HALF_UP);
+      saveSingleOrderStoreCredit(
+          savedAccount, orderRef, entry, multiStore, runningBalance, resolvedStoreNames, now);
     }
+  }
+
+  private void saveSingleOrderStoreCredit(
+      UserPointsAccount savedAccount,
+      String orderRef,
+      StoreEarnedPoints entry,
+      boolean multiStore,
+      BigDecimal runningBalance,
+      java.util.Map<UUID, String> resolvedStoreNames,
+      Instant now) {
+    UUID storeUid = entry.storeUid();
+    String storeName =
+        storeUid != null
+            ? resolvedStoreNames.getOrDefault(
+                storeUid, hasText(entry.storeName()) ? entry.storeName() : "Magasin #" + storeUid)
+            : "Commande Click & Collect";
+    String txRef =
+        multiStore && storeUid != null
+            ? buildSplitTransactionReference(orderRef, storeUid)
+            : orderRef;
 
     PointsTransaction transaction =
         new PointsTransaction(
             null,
             null,
-            orderRef,
+            txRef,
             savedAccount.userId(),
             storeUid,
             storeName,
             PointsTransactionType.EARN,
-            pointsEarned,
-            newBalance,
+            entry.points(),
+            runningBalance,
             "ORDER_CLICK_AND_COLLECT",
             "Gain de points commande Click & Collect " + orderRef + " - " + storeName,
             now);
@@ -312,13 +390,24 @@ public class PointsAccountService
 
     if (log.isInfoEnabled()) {
       log.info(
-          "Points credited for click and collect order: orderRef={}, userId={}, pointsEarned={}, newBalance={}",
+          "Points credited for click and collect order: orderRef={}, txRef={}, storeUid={}, userId={}, pointsEarned={}, newBalance={}",
           orderRef,
+          txRef,
+          storeUid,
           savedAccount.userId(),
-          pointsEarned,
-          newBalance);
+          entry.points(),
+          runningBalance);
     }
   }
+
+  static String buildSplitTransactionReference(String baseRef, UUID storeUid) {
+    String suffix = "#" + storeUid.toString().substring(0, SHORT_UUID_PREFIX_LENGTH);
+    int maxBase = MAX_TX_REF_LENGTH - suffix.length();
+    String prefix = baseRef.length() > maxBase ? baseRef.substring(0, maxBase) : baseRef;
+    return prefix + suffix;
+  }
+
+  private record StoreEarnedPoints(UUID storeUid, String storeName, BigDecimal points) {}
 
   private boolean isTransactionAlreadyProcessed(String txRef) {
     if (userPointsPersistencePort != null
