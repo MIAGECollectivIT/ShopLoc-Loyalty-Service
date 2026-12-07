@@ -133,6 +133,20 @@ public class JwtKeyProvider {
     if (tokenIssuer == null || !allowedIssuers.contains(tokenIssuer.trim())) {
       throw new SecurityException("Invalid or expired JWT token: unauthorized issuer.");
     }
+    String primaryIssuer =
+        (expectedIssuer != null && !expectedIssuer.isBlank())
+            ? expectedIssuer.trim()
+            : "shoploc-auth-service";
+    if (!primaryIssuer.equals(tokenIssuer.trim())) {
+      String role = claims.get("role", String.class);
+      if (role == null) {
+        role = claims.get("userRole", String.class);
+      }
+      if (!"SERVICE".equalsIgnoreCase(role != null ? role.trim() : "")) {
+        throw new SecurityException(
+            "Invalid or expired JWT token: internal service issuer restricted to SERVICE role.");
+      }
+    }
   }
 
   private Set<String> resolveAllowedIssuers() {

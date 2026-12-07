@@ -44,16 +44,30 @@ class JwtKeyProviderIssuerTest {
 
     for (String issuer :
         new String[] {"shoploc-auth-service", "shoploc-sales-service", "shoploc-loyalty-service"}) {
+      String role = "shoploc-auth-service".equals(issuer) ? "CLIENT" : "SERVICE";
       String token =
           Jwts.builder()
               .subject("svc")
               .issuer(issuer)
+              .claim("role", role)
               .expiration(new Date(System.currentTimeMillis() + 60_000))
               .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
               .compact();
 
       assertThat(provider.parseSignedClaims(token).getIssuer()).isEqualTo(issuer);
     }
+
+    String escalatedServiceToken =
+        Jwts.builder()
+            .subject("svc")
+            .issuer("shoploc-sales-service")
+            .claim("role", "ADMIN")
+            .expiration(new Date(System.currentTimeMillis() + 60_000))
+            .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+            .compact();
+    assertThatThrownBy(() -> provider.parseSignedClaims(escalatedServiceToken))
+        .isInstanceOf(SecurityException.class)
+        .hasMessageContaining("SERVICE role");
   }
 
   @Test
