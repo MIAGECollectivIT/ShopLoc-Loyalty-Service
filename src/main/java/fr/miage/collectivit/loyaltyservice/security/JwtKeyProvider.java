@@ -30,7 +30,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
-@SuppressWarnings({"PMD.LawOfDemeter", "PMD.TooManyMethods"})
+@SuppressWarnings({"PMD.LawOfDemeter", "PMD.TooManyMethods", "PMD.GodClass"})
 public class JwtKeyProvider {
 
   private static final Logger log = LoggerFactory.getLogger(JwtKeyProvider.class);
@@ -133,6 +133,30 @@ public class JwtKeyProvider {
     if (tokenIssuer == null || !allowedIssuers.contains(tokenIssuer.trim())) {
       throw new SecurityException("Invalid or expired JWT token: unauthorized issuer.");
     }
+    verifyInternalServiceRole(claims, tokenIssuer.trim());
+  }
+
+  private void verifyInternalServiceRole(Claims claims, String tokenIssuer) {
+    String primaryIssuer =
+        (expectedIssuer != null && !expectedIssuer.isBlank())
+            ? expectedIssuer.trim()
+            : "shoploc-auth-service";
+    if (primaryIssuer.equals(tokenIssuer)) {
+      return;
+    }
+    String role = extractRole(claims);
+    if (!"SERVICE".equalsIgnoreCase(role)) {
+      throw new SecurityException(
+          "Invalid or expired JWT token: internal service issuer restricted to SERVICE role.");
+    }
+  }
+
+  private String extractRole(Claims claims) {
+    String role = claims.get("role", String.class);
+    if (role == null) {
+      role = claims.get("userRole", String.class);
+    }
+    return role != null ? role.trim() : "";
   }
 
   private Set<String> resolveAllowedIssuers() {
