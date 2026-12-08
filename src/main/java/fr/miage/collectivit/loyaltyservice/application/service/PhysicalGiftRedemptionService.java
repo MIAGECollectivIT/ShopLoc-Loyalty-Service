@@ -12,6 +12,8 @@ import fr.miage.collectivit.loyaltyservice.domain.model.UserPointsAccount;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserVfpStatus;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsCommand;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.RedeemPhysicalGiftsUseCase;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.GiftRedemptionEventPublisherPort;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.GiftRedemptionEventPublisherPort.GiftRedemptionPayload;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
@@ -59,6 +61,9 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
   private final SpringDataLoyaltyPointsHoldRepository holdRepository;
   private final TransactionTemplate transactionTemplate;
   private final Clock clock;
+
+  @Autowired(required = false)
+  private GiftRedemptionEventPublisherPort giftRedemptionEventPublisherPort;
 
   @Autowired
   public PhysicalGiftRedemptionService(
@@ -251,6 +256,7 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
             description,
             now);
     userPointsPersistencePort.saveTransaction(savedAccount.id(), transaction);
+    publishGiftRedemptionEvents(storeUid, txRef, now, redeemedItems);
 
     if (log.isInfoEnabled()) {
       log.info(
@@ -272,6 +278,29 @@ public class PhysicalGiftRedemptionService implements RedeemPhysicalGiftsUseCase
         newBalance,
         now,
         List.copyOf(redeemedItems));
+  }
+
+  private void publishGiftRedemptionEvents(
+      UUID storeUid, String txRef, Instant now, List<RedeemedGiftItem> redeemedItems) {
+    if (giftRedemptionEventPublisherPort == null || redeemedItems.isEmpty()) {
+      return;
+    }
+    List<GiftRedemptionPayload> payloads =
+        redeemedItems.stream()
+            .map(
+                item ->
+                    new GiftRedemptionPayload(
+                        txRef + ":" + item.giftUid(),
+                        storeUid,
+                        item.giftUid(),
+                        item.name(),
+                        item.quantity(),
+                        item.unitPointsCost(),
+                        item.totalPointsCost(),
+                        SOURCE_TYPE_PHYSICAL_GIFT,
+                        now))
+            .toList();
+    giftRedemptionEventPublisherPort.publishGiftRedemptions(payloads);
   }
 
   private UserPointsAccount requireSufficientBalance(

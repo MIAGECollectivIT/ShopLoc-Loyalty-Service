@@ -107,6 +107,7 @@ application:
     topics:
       transaction-approved: ${KAFKA_TOPIC_TRANSACTION_APPROVED:shoploc.transactions.approved}
       loyalty-points-events: ${KAFKA_TOPIC_LOYALTY_POINTS_EVENTS:shoploc.loyalty.points-events}
+      loyalty-gift-redemptions: ${KAFKA_TOPIC_LOYALTY_GIFT_REDEMPTIONS:shoploc.loyalty.gift-redemptions}
 
 services:
   users:
