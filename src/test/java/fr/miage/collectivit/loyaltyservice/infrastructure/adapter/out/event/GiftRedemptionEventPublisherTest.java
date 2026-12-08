@@ -64,10 +64,7 @@ class GiftRedemptionEventPublisherTest {
 
     ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
     verify(kafkaTemplate)
-        .send(
-            eq("shoploc.loyalty.gift-redemptions"),
-            eq(storeUid.toString()),
-            captor.capture());
+        .send(eq("shoploc.loyalty.gift-redemptions"), eq(storeUid.toString()), captor.capture());
 
     GiftRedeemedEvent event = (GiftRedeemedEvent) captor.getValue();
     assertThat(event.storeUid()).isEqualTo(storeUid);
@@ -80,4 +77,3 @@ class GiftRedemptionEventPublisherTest {
     assertThat(event.occurredAt()).isEqualTo(now);
   }
 }
-

@@ -20,4 +20,3 @@ public interface GiftRedemptionEventPublisherPort {
       String sourceType,
       Instant occurredAt) {}
 }
-

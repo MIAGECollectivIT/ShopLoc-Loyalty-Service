@@ -20,4 +20,3 @@ public record GiftRedeemedEvent(
     BigDecimal totalMarketValueEur,
     String sourceType,
     Instant occurredAt) {}
-

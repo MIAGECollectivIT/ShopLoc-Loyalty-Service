@@ -108,7 +108,9 @@ public class GiftRedemptionEventPublisher implements GiftRedemptionEventPublishe
   }
 
   private static BigDecimal pointsToEur(int points, MerchantLoyaltyRate rate) {
-    if (points <= 0 || rate == null || rate.getPointsReward() == null
+    if (points <= 0
+        || rate == null
+        || rate.getPointsReward() == null
         || rate.getPointsReward().compareTo(BigDecimal.ZERO) <= 0
         || rate.getEuroAmount() == null) {
       return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
@@ -144,4 +146,3 @@ public class GiftRedemptionEventPublisher implements GiftRedemptionEventPublishe
     }
   }
 }
-
