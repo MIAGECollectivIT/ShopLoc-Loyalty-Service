@@ -22,6 +22,7 @@ public class KafkaTopicConfig {
   public static final String TRANSACTION_APPROVED_TOPIC = "shoploc.transactions.approved";
   public static final String TRANSACTION_APPROVED_DLT_TOPIC = "shoploc.transactions.approved.DLT";
   public static final String LOYALTY_POINTS_EVENTS_TOPIC = "shoploc.loyalty.points-events";
+  public static final String LOYALTY_GIFT_REDEMPTIONS_TOPIC = "shoploc.loyalty.gift-redemptions";
   public static final int DEFAULT_PARTITIONS = 4;
   public static final short DEFAULT_REPLICATION_FACTOR = 1;
 
@@ -93,6 +94,14 @@ public class KafkaTopicConfig {
   @Bean
   public NewTopic loyaltyPointsEventsTopic() {
     return TopicBuilder.name(LOYALTY_POINTS_EVENTS_TOPIC)
+        .partitions(DEFAULT_PARTITIONS)
+        .replicas(DEFAULT_REPLICATION_FACTOR)
+        .build();
+  }
+
+  @Bean
+  public NewTopic loyaltyGiftRedemptionsTopic() {
+    return TopicBuilder.name(LOYALTY_GIFT_REDEMPTIONS_TOPIC)
         .partitions(DEFAULT_PARTITIONS)
         .replicas(DEFAULT_REPLICATION_FACTOR)
         .build();
