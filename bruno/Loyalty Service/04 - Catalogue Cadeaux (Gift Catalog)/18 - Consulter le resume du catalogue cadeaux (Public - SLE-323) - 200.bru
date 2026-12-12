@@ -1,0 +1,16 @@
+meta {
+  name: 18 - Consulter le resume du catalogue cadeaux (Public - SLE-323) - 200
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/v1/loyalty/gifts/summary
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+

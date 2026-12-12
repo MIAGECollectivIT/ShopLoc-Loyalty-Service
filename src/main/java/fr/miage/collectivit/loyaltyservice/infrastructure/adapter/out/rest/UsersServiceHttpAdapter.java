@@ -49,8 +49,14 @@ public class UsersServiceHttpAdapter implements UserVehiclesPort {
 
   @Autowired
   public UsersServiceHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value("${services.users.url:http://users-service:8080}") String usersServiceUrl,
       @Autowired(required = false) ServiceTokenProvider serviceTokenProvider) {
+    this(restClientBuilder.baseUrl(usersServiceUrl).build(), serviceTokenProvider);
+  }
+
+  public UsersServiceHttpAdapter(
+      String usersServiceUrl, ServiceTokenProvider serviceTokenProvider) {
     this(
         RestClient.builder()
             .baseUrl(usersServiceUrl)
