@@ -50,9 +50,16 @@ public class SalesServiceHttpAdapter implements SalesTransactionPort {
 
   @Autowired
   public SalesServiceHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value("${services.sales-service.url:http://sales-service:8080}") String salesServiceUrl,
       @Autowired(required = false)
           fr.miage.collectivit.loyaltyservice.security.ServiceTokenProvider serviceTokenProvider) {
+    this(restClientBuilder.baseUrl(salesServiceUrl).build(), serviceTokenProvider);
+  }
+
+  public SalesServiceHttpAdapter(
+      String salesServiceUrl,
+      fr.miage.collectivit.loyaltyservice.security.ServiceTokenProvider serviceTokenProvider) {
     this(
         RestClient.builder()
             .baseUrl(salesServiceUrl)

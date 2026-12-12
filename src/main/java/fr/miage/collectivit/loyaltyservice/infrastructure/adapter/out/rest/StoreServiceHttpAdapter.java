@@ -39,8 +39,14 @@ public class StoreServiceHttpAdapter implements StoreVerificationPort {
 
   @Autowired
   public StoreServiceHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value("${services.store-service.url:http://store-service:8080}") String storeServiceUrl,
       @Autowired(required = false) ServiceTokenProvider serviceTokenProvider) {
+    this(restClientBuilder.baseUrl(storeServiceUrl).build(), serviceTokenProvider);
+  }
+
+  public StoreServiceHttpAdapter(
+      String storeServiceUrl, ServiceTokenProvider serviceTokenProvider) {
     this(
         RestClient.builder()
             .baseUrl(storeServiceUrl)

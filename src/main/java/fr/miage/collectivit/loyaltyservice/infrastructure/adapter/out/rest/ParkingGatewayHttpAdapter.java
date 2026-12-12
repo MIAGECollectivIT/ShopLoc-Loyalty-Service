@@ -35,8 +35,13 @@ public class ParkingGatewayHttpAdapter implements ParkingGatewayPort {
 
   @Autowired
   public ParkingGatewayHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value("${services.parking-gateway.url:http://external-mock-service:8080}")
           String parkingGatewayUrl) {
+    this(restClientBuilder.baseUrl(parkingGatewayUrl).build());
+  }
+
+  public ParkingGatewayHttpAdapter(String parkingGatewayUrl) {
     this(
         RestClient.builder()
             .baseUrl(parkingGatewayUrl)
