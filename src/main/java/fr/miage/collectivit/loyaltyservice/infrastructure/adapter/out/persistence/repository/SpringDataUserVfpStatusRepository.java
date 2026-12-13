@@ -27,4 +27,7 @@ public interface SpringDataUserVfpStatusRepository
 
   List<UserVfpStatusJpaEntity> findByIsVfpTrueAndUserIdGreaterThanOrderByUserIdAsc(
       String userId, Pageable pageable);
+
+  @Query("SELECT u.userId FROM UserVfpStatusJpaEntity u WHERE u.isVfp = true")
+  List<String> findActiveVfpUserIds();
 }
