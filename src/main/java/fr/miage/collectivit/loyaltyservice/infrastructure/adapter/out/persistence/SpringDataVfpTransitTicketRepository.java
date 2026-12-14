@@ -22,6 +22,5 @@ public interface SpringDataVfpTransitTicketRepository
   @Query(
       "SELECT t.ticketDate, COUNT(t) FROM VfpTransitTicketJpaEntity t "
           + "WHERE t.ticketDate BETWEEN :from AND :to GROUP BY t.ticketDate ORDER BY t.ticketDate")
-  List<Object[]> countDailyTicketsBetween(
-      @Param("from") LocalDate from, @Param("to") LocalDate to);
+  List<Object[]> countDailyTicketsBetween(@Param("from") LocalDate from, @Param("to") LocalDate to);
 }

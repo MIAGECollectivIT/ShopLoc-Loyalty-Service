@@ -13,4 +13,3 @@ public record MobilityBenefitDailyAggregateDto(
     long usageCount,
     BigDecimal unitCostEur,
     BigDecimal totalCostEur) {}
-
