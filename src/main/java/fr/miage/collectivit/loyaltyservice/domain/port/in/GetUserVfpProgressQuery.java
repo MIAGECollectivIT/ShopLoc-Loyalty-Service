@@ -9,4 +9,12 @@ import fr.miage.collectivit.loyaltyservice.domain.model.VfpProgress;
 public interface GetUserVfpProgressQuery {
 
   VfpProgress getProgress(String userId);
+
+  /**
+   * Computes VFP progression strictly in read-only mode without triggering status persistence when
+   * no VFP record exists yet.
+   */
+  default VfpProgress getProgressReadOnly(String userId) {
+    return getProgress(userId);
+  }
 }

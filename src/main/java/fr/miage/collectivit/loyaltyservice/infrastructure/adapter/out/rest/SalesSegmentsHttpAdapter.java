@@ -45,7 +45,7 @@ public class SalesSegmentsHttpAdapter implements SalesSegmentsGateway {
   public List<String> getUserIdsWithPurchaseCountBetween(int days, int minCount, int maxCount) {
     try {
       String token =
-          serviceTokenProvider != null ? serviceTokenProvider.generateAdminServiceToken() : "";
+          serviceTokenProvider != null ? serviceTokenProvider.generateServiceToken() : "";
       List<String> userIds =
           restClient
               .get()

@@ -143,6 +143,22 @@ class UserVfpProgressServiceTest {
     assertThat(progress.getRemainingTransactionsToMaintain()).isEqualTo(1);
   }
 
+  @Test
+  @DisplayName("getProgressReadOnly should never trigger evaluateAndApply write when status absent")
+  void shouldNotWriteStatusWhenReadingProgressReadOnly() {
+    String userId = "USER-NO-STATUS";
+    when(salesTransactionPort.getApprovedTransactions(eq(userId), any(), any()))
+        .thenReturn(List.of(createTx("tx-1", FIXED_NOW.minus(Duration.ofDays(2)))));
+    when(getUserVfpStatusQuery.getStatus(userId)).thenReturn(Optional.empty());
+
+    VfpProgress progress = service.getProgressReadOnly(userId);
+
+    assertThat(progress.isVfp()).isFalse();
+    assertThat(progress.getCurrentTransactionCount()).isEqualTo(1);
+    assertThat(progress.getRemainingTransactionsToQualify()).isEqualTo(9);
+    org.mockito.Mockito.verifyNoInteractions(evaluateAndApplyVfpStatusUseCase);
+  }
+
   private UserTransaction createTx(String id, Instant createdAt) {
     return new UserTransaction(
         id,
