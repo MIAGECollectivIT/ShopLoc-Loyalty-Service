@@ -99,14 +99,16 @@ application:
       token-prefix: "Bearer "
       public-key: "${JWT_PUBLIC_KEY:}"
       private-key: "${JWT_PRIVATE_KEY:}"
+      service-token-role: "${JWT_SERVICE_TOKEN_ROLE:SERVICE}"
       issuer: "shoploc-auth-service"
-      allowed-issuers: "${JWT_ALLOWED_ISSUERS:shoploc-auth-service,shoploc-sales-service,shoploc-loyalty-service,shoploc-observability-service}"
+      allowed-issuers: "${JWT_ALLOWED_ISSUERS:shoploc-auth-service,shoploc-users-service,shoploc-sales-service,shoploc-loyalty-service,shoploc-observability-service}"
       expiration-ms: 86400000
     description: "Authenticate using a JWT Bearer token. Enter your token prefixed with 'Bearer ' or simply the token value."
   kafka:
     topics:
       transaction-approved: ${KAFKA_TOPIC_TRANSACTION_APPROVED:shoploc.transactions.approved}
       loyalty-points-events: ${KAFKA_TOPIC_LOYALTY_POINTS_EVENTS:shoploc.loyalty.points-events}
+      loyalty-gift-redemptions: ${KAFKA_TOPIC_LOYALTY_GIFT_REDEMPTIONS:shoploc.loyalty.gift-redemptions}
 
 services:
   users:

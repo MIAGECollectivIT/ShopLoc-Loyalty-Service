@@ -1,0 +1,17 @@
+meta {
+  name: 17 - Lister les cadeaux pagines (Public - SLE-323) - 200
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{baseUrl}}/v1/loyalty/gifts/page?page=0&size=12
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.content: isDefined
+}
+

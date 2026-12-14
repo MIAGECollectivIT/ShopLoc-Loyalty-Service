@@ -54,6 +54,15 @@ public class UserVfpProgressService implements GetUserVfpProgressQuery {
 
   @Override
   public VfpProgress getProgress(String userId) {
+    return computeProgress(userId, true);
+  }
+
+  @Override
+  public VfpProgress getProgressReadOnly(String userId) {
+    return computeProgress(userId, false);
+  }
+
+  private VfpProgress computeProgress(String userId, boolean evaluateIfMissing) {
     if (userId == null || userId.isBlank()) {
       throw new IllegalArgumentException("User ID must not be blank");
     }
@@ -64,7 +73,7 @@ public class UserVfpProgressService implements GetUserVfpProgressQuery {
 
     List<UserTransaction> validTransactions = fetchValidTransactions(cleanUserId, windowStart, now);
     int count = validTransactions.size();
-    boolean isVfpActive = resolveIsVfp(cleanUserId);
+    boolean isVfpActive = resolveIsVfp(cleanUserId, evaluateIfMissing);
 
     int remainingToQualify = isVfpActive ? 0 : Math.max(0, VfpProgress.VFP_THRESHOLD - count);
     RevocationForecast forecast =
@@ -116,7 +125,10 @@ public class UserVfpProgressService implements GetUserVfpProgressQuery {
     }
   }
 
-  private boolean resolveIsVfp(String userId) {
+  private boolean resolveIsVfp(String userId, boolean evaluateIfMissing) {
+    if (!evaluateIfMissing) {
+      return getUserVfpStatusQuery.getStatus(userId).map(UserVfpStatus::isVfp).orElse(false);
+    }
     UserVfpStatus status =
         getUserVfpStatusQuery
             .getStatus(userId)

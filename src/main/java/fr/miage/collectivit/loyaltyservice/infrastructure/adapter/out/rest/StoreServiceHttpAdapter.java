@@ -39,8 +39,14 @@ public class StoreServiceHttpAdapter implements StoreVerificationPort {
 
   @Autowired
   public StoreServiceHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value("${services.store-service.url:http://store-service:8080}") String storeServiceUrl,
       @Autowired(required = false) ServiceTokenProvider serviceTokenProvider) {
+    this(restClientBuilder.baseUrl(storeServiceUrl).build(), serviceTokenProvider);
+  }
+
+  public StoreServiceHttpAdapter(
+      String storeServiceUrl, ServiceTokenProvider serviceTokenProvider) {
     this(
         RestClient.builder()
             .baseUrl(storeServiceUrl)
@@ -132,14 +138,9 @@ public class StoreServiceHttpAdapter implements StoreVerificationPort {
       if (rawToken != null && !rawToken.isBlank()) {
         return Optional.of(rawToken);
       }
-      String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-      if (authHeader != null
-          && authHeader.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-        return Optional.of(authHeader.substring(BEARER_PREFIX.length()).trim());
-      }
     }
     if (serviceTokenProvider != null) {
-      String serviceToken = serviceTokenProvider.generateAdminServiceToken();
+      String serviceToken = serviceTokenProvider.generateServiceToken();
       if (serviceToken != null && !serviceToken.isBlank()) {
         return Optional.of(serviceToken);
       }

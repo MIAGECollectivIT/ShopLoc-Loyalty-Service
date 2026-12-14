@@ -10,6 +10,8 @@ import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransaction;
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserPointsAccount;
 import fr.miage.collectivit.loyaltyservice.domain.model.UserVfpStatus;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.GiftRedemptionEventPublisherPort;
+import fr.miage.collectivit.loyaltyservice.domain.port.out.GiftRedemptionEventPublisherPort.GiftRedemptionPayload;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.SalesTransactionPort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.UserPointsPersistencePort;
@@ -71,6 +73,9 @@ public class LoyaltyPointsHoldService {
   private final SalesTransactionPort salesTransactionPort;
   private final SpringDataLoyaltyPointsHoldRepository holdRepository;
   private final TransactionTemplate transactionTemplate;
+
+  @Autowired(required = false)
+  private GiftRedemptionEventPublisherPort giftRedemptionEventPublisherPort;
 
   @Autowired
   public LoyaltyPointsHoldService(
@@ -313,6 +318,7 @@ public class LoyaltyPointsHoldService {
     hold.setStatus(HoldStatus.COMMITTED);
     hold.setUpdatedAt(Instant.now());
     holdRepository.save(hold);
+    publishHoldGiftRedemptions(hold, txRef);
   }
 
   private void commitFallbackDebit(OrderPaidKafkaEvent event, String txRef, String orderRef) {
@@ -332,12 +338,74 @@ public class LoyaltyPointsHoldService {
     if (fallbackPerStore.size() >= MIN_MULTI_STORE_COUNT) {
       debitAndRecordPerStoreTransactions(
           event.customerId().trim(), pointsToDebit, txRef, orderRef, fallbackPerStore, desc, true);
+      publishFallbackGiftRedemptions(event, txRef);
       return;
     }
     UUID storeUid =
         event.gifts() != null && !event.gifts().isEmpty() ? event.gifts().get(0).storeUid() : null;
     debitAndRecordTransaction(
         event.customerId().trim(), pointsToDebit, txRef, orderRef, storeUid, desc, true);
+    publishFallbackGiftRedemptions(event, txRef);
+  }
+
+  private void publishHoldGiftRedemptions(LoyaltyPointsHoldJpaEntity hold, String txRef) {
+    if (giftRedemptionEventPublisherPort == null || hold.getItems() == null) {
+      return;
+    }
+    Instant now = Instant.now();
+    List<GiftRedemptionPayload> payloads =
+        hold.getItems().stream()
+            .filter(
+                item ->
+                    item.getStoreUid() != null
+                        && item.getGiftUid() != null
+                        && item.getQuantity() != null
+                        && item.getQuantity() > 0)
+            .map(
+                item -> {
+                  int unitPts = item.getUnitPointsCost() != null ? item.getUnitPointsCost() : 0;
+                  int qty = item.getQuantity();
+                  return new GiftRedemptionPayload(
+                      txRef + ":" + item.getGiftUid(),
+                      item.getStoreUid(),
+                      item.getGiftUid(),
+                      item.getGiftName(),
+                      qty,
+                      unitPts,
+                      unitPts * qty,
+                      SOURCE_TYPE_CLICK_COLLECT_GIFT,
+                      now);
+                })
+            .toList();
+    giftRedemptionEventPublisherPort.publishGiftRedemptions(payloads);
+  }
+
+  private void publishFallbackGiftRedemptions(OrderPaidKafkaEvent event, String txRef) {
+    if (giftRedemptionEventPublisherPort == null || event.gifts() == null) {
+      return;
+    }
+    Instant now = event.timestamp() != null ? event.timestamp() : Instant.now();
+    List<GiftRedemptionPayload> payloads =
+        event.gifts().stream()
+            .filter(
+                gift -> gift.storeUid() != null && gift.giftUid() != null && gift.quantity() > 0)
+            .map(
+                gift -> {
+                  int unitPts = gift.pointsCost();
+                  int qty = gift.quantity();
+                  return new GiftRedemptionPayload(
+                      txRef + ":" + gift.giftUid(),
+                      gift.storeUid(),
+                      gift.giftUid(),
+                      gift.giftName(),
+                      qty,
+                      unitPts,
+                      unitPts * qty,
+                      SOURCE_TYPE_CLICK_COLLECT_GIFT,
+                      now);
+                })
+            .toList();
+    giftRedemptionEventPublisherPort.publishGiftRedemptions(payloads);
   }
 
   private java.util.Map<UUID, BigDecimal> groupHoldPointsByStore(LoyaltyPointsHoldJpaEntity hold) {

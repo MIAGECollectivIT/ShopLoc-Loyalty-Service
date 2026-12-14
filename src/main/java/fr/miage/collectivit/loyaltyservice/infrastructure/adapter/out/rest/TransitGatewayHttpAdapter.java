@@ -36,9 +36,14 @@ public class TransitGatewayHttpAdapter implements TransitGatewayPort {
 
   @Autowired
   public TransitGatewayHttpAdapter(
+      RestClient.Builder restClientBuilder,
       @Value(
               "${services.transit-gateway.url:${services.parking-gateway.url:http://external-mock-service:8080}}")
           String transitGatewayUrl) {
+    this(restClientBuilder.baseUrl(transitGatewayUrl).build());
+  }
+
+  public TransitGatewayHttpAdapter(String transitGatewayUrl) {
     this(
         RestClient.builder()
             .baseUrl(transitGatewayUrl)

@@ -1,6 +1,7 @@
 package fr.miage.collectivit.loyaltyservice.domain.port.in;
 
 import fr.miage.collectivit.loyaltyservice.domain.model.CatalogGiftItem;
+import fr.miage.collectivit.loyaltyservice.domain.model.GiftCatalogSummary;
 import fr.miage.collectivit.loyaltyservice.domain.model.GiftImageResource;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
 import java.util.List;
@@ -17,4 +18,13 @@ public interface GetGiftCatalogQuery {
   Optional<GiftImageResource> getGiftImage(UUID storeUid, UUID giftUid);
 
   List<CatalogGiftItem> getPublicCatalog(UUID storeUid, String category);
+
+  default List<CatalogGiftItem> getPublicCatalog(PublicGiftCatalogCriteria criteria) {
+    return getPublicCatalog(criteria.storeUid(), criteria.category());
+  }
+
+  default GiftCatalogSummary getPublicCatalogSummary(
+      UUID storeUid, String category, String query, boolean inStockOnly, Integer maxPoints) {
+    return new GiftCatalogSummary(0, 0, 0);
+  }
 }

@@ -2,12 +2,14 @@ package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.exception.GiftNotFoundException;
 import fr.miage.collectivit.loyaltyservice.domain.model.CatalogGiftItem;
+import fr.miage.collectivit.loyaltyservice.domain.model.GiftCatalogSummary;
 import fr.miage.collectivit.loyaltyservice.domain.model.GiftImageResource;
 import fr.miage.collectivit.loyaltyservice.domain.model.LoyaltyGift;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.GetGiftCatalogQuery;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.GiftCreateCommand;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.GiftUpdateCommand;
 import fr.miage.collectivit.loyaltyservice.domain.port.in.ManageGiftCatalogUseCase;
+import fr.miage.collectivit.loyaltyservice.domain.port.in.PublicGiftCatalogCriteria;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.GiftImageStoragePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.LoyaltyGiftPersistencePort;
 import fr.miage.collectivit.loyaltyservice.domain.port.out.StoreVerificationPort;
@@ -213,41 +215,28 @@ public class GiftCatalogService implements ManageGiftCatalogUseCase, GetGiftCata
 
   @Override
   public List<CatalogGiftItem> getPublicCatalog(UUID storeUid, String category) {
+    return getPublicCatalog(PublicGiftCatalogCriteria.of(storeUid, category));
+  }
+
+  @Override
+  public List<CatalogGiftItem> getPublicCatalog(PublicGiftCatalogCriteria criteria) {
+    PublicGiftCatalogCriteria effective =
+        criteria != null ? criteria : PublicGiftCatalogCriteria.of(null, null);
     List<LoyaltyGift> activeGifts =
-        storeUid != null
-            ? persistencePort.findActiveByStoreUid(storeUid)
+        effective.storeUid() != null
+            ? persistencePort.findActiveByStoreUid(effective.storeUid())
             : persistencePort.findAllActive();
+    return PublicGiftCatalogSupport.filterAndSort(activeGifts, effective, storeVerificationPort);
+  }
 
-    java.util.Map<UUID, StoreVerificationPort.StoreInfo> storeInfos = new java.util.HashMap<>();
-
-    return activeGifts.stream()
-        .map(
-            gift -> {
-              UUID currentStoreUid = gift.getStoreUid();
-              StoreVerificationPort.StoreInfo info =
-                  storeInfos.computeIfAbsent(
-                      currentStoreUid,
-                      uid ->
-                          storeVerificationPort
-                              .findStoreInfo(uid)
-                              .orElseGet(
-                                  () ->
-                                      new StoreVerificationPort.StoreInfo(
-                                          storeVerificationPort.findStoreName(uid).orElse(null),
-                                          storeVerificationPort
-                                              .findStoreCategory(uid)
-                                              .orElse(null))));
-              return CatalogGiftItem.of(gift, info.name(), info.category());
-            })
-        .filter(
-            item -> {
-              if (category == null || category.isBlank()) {
-                return true;
-              }
-              return item.category() != null
-                  && item.category().trim().equalsIgnoreCase(category.trim());
-            })
-        .toList();
+  @Override
+  public GiftCatalogSummary getPublicCatalogSummary(
+      UUID storeUid, String category, String query, boolean inStockOnly, Integer maxPoints) {
+    List<CatalogGiftItem> matchingBase =
+        getPublicCatalog(
+            new PublicGiftCatalogCriteria(
+                storeUid, category, null, query, inStockOnly, null, "default"));
+    return PublicGiftCatalogSupport.summarize(matchingBase, maxPoints);
   }
 
   private void deleteImageQuietly(String imageUrl) {
