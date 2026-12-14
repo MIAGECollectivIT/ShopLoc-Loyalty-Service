@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class LoyaltySegmentsService {
 
   private static final int VFP_WINDOW_DAYS = 15;
+  private static final int MAX_BATCH_SIZE = 2000;
 
   private final SpringDataUserVfpStatusRepository vfpStatusRepository;
   private final SalesSegmentsGateway salesSegmentsGateway;
@@ -125,10 +126,17 @@ public class LoyaltySegmentsService {
       return Map.of();
     }
     Map<String, UserCampaignContextDto> result = new HashMap<>();
+    int processed = 0;
     for (String userId : userIds) {
+      if (processed >= MAX_BATCH_SIZE) {
+        break;
+      }
       if (userId != null && !userId.isBlank()) {
         String cleanId = userId.trim();
-        result.computeIfAbsent(cleanId, this::getUserCampaignContext);
+        if (!result.containsKey(cleanId)) {
+          result.put(cleanId, getUserCampaignContext(cleanId));
+          processed++;
+        }
       }
     }
     return result;
