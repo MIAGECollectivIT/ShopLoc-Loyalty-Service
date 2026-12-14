@@ -6,10 +6,13 @@ import fr.miage.collectivit.loyaltyservice.security.RequiresRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/v1/loyalty/internal/segments")
 @RequiredArgsConstructor
+@SuppressWarnings("PMD.AvoidDuplicateLiterals")
 @Tag(
     name = "Internal Loyalty Segments",
     description = "Résolution de segments d'usagers basés sur le statut et la progression VFP")
@@ -49,5 +53,13 @@ public class InternalLoyaltySegmentsController {
       summary = "Récupérer les métriques fidélité & VFP d'un usager pour la personnalisation")
   public ResponseEntity<UserCampaignContextDto> getUserContext(@PathVariable String userId) {
     return ResponseEntity.ok(loyaltySegmentsService.getUserCampaignContext(userId));
+  }
+
+  @PostMapping("/users-context")
+  @RequiresRole({"ADMIN", "SERVICE"})
+  @Operation(summary = "Récupérer en lot les métriques fidélité & VFP d'une liste d'usagers")
+  public ResponseEntity<Map<String, UserCampaignContextDto>> getUsersContext(
+      @RequestBody List<String> userIds) {
+    return ResponseEntity.ok(loyaltySegmentsService.getUsersCampaignContext(userIds));
   }
 }

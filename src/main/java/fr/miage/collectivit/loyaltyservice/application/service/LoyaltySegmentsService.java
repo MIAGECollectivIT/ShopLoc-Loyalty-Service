@@ -6,8 +6,10 @@ import fr.miage.collectivit.loyaltyservice.domain.port.in.GetUserPointsBalanceQu
 import fr.miage.collectivit.loyaltyservice.domain.port.in.GetUserVfpProgressQuery;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.UserCampaignContextDto;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.repository.SpringDataUserVfpStatusRepository;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,40 +71,66 @@ public class LoyaltySegmentsService {
       return UserCampaignContextDto.empty();
     }
     String cleanId = userId.trim();
-    int pointsBalance = 0;
-    if (getUserPointsBalanceQuery != null) {
-      try {
-        UserPointsBalance balance = getUserPointsBalanceQuery.getUserPointsBalance(cleanId);
-        if (balance != null && balance.balance() != null) {
-          pointsBalance = balance.balance().intValue();
-        }
-      } catch (Exception ex) {
-        log.debug("Could not resolve points balance for user {}: {}", cleanId, ex.getMessage());
-      }
+    int pointsBalance = resolvePointsBalance(cleanId);
+    VfpProgress progress = resolveVfpProgress(cleanId);
+    if (progress == null) {
+      return new UserCampaignContextDto(pointsBalance, false, 0L, VfpProgress.VFP_THRESHOLD, 0);
     }
-
-    boolean isVfp = false;
-    long vfpDaysRemaining = 0L;
-    int vfpRemainingPurchases = VfpProgress.VFP_THRESHOLD;
-    int vfpMaintainPurchases = 0;
-    if (getUserVfpProgressQuery != null) {
-      try {
-        VfpProgress progress = getUserVfpProgressQuery.getProgress(cleanId);
-        if (progress != null) {
-          isVfp = progress.isVfp();
-          vfpDaysRemaining =
-              progress.getDaysRemainingBeforeRevocation() != null
-                  ? progress.getDaysRemainingBeforeRevocation()
-                  : 0L;
-          vfpRemainingPurchases = progress.getRemainingTransactionsToQualify();
-          vfpMaintainPurchases = progress.getRemainingTransactionsToMaintain();
-        }
-      } catch (Exception ex) {
-        log.debug("Could not resolve VFP progress for user {}: {}", cleanId, ex.getMessage());
-      }
-    }
-
+    long daysRemaining =
+        progress.getDaysRemainingBeforeRevocation() != null
+            ? progress.getDaysRemainingBeforeRevocation()
+            : 0L;
     return new UserCampaignContextDto(
-        pointsBalance, isVfp, vfpDaysRemaining, vfpRemainingPurchases, vfpMaintainPurchases);
+        pointsBalance,
+        progress.isVfp(),
+        daysRemaining,
+        progress.getRemainingTransactionsToQualify(),
+        progress.getRemainingTransactionsToMaintain());
+  }
+
+  @SuppressWarnings("PMD.AvoidCatchingGenericException")
+  private int resolvePointsBalance(String userId) {
+    if (getUserPointsBalanceQuery == null) {
+      return 0;
+    }
+    try {
+      UserPointsBalance balance = getUserPointsBalanceQuery.getUserPointsBalance(userId);
+      return balance != null && balance.balance() != null ? balance.balance().intValue() : 0;
+    } catch (RuntimeException ex) {
+      if (log.isDebugEnabled()) {
+        log.debug("Could not resolve points balance for user {}: {}", userId, ex.getMessage());
+      }
+      return 0;
+    }
+  }
+
+  @SuppressWarnings("PMD.AvoidCatchingGenericException")
+  private VfpProgress resolveVfpProgress(String userId) {
+    if (getUserVfpProgressQuery == null) {
+      return null;
+    }
+    try {
+      return getUserVfpProgressQuery.getProgress(userId);
+    } catch (RuntimeException ex) {
+      if (log.isDebugEnabled()) {
+        log.debug("Could not resolve VFP progress for user {}: {}", userId, ex.getMessage());
+      }
+      return null;
+    }
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String, UserCampaignContextDto> getUsersCampaignContext(List<String> userIds) {
+    if (userIds == null || userIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<String, UserCampaignContextDto> result = new HashMap<>();
+    for (String userId : userIds) {
+      if (userId != null && !userId.isBlank()) {
+        String cleanId = userId.trim();
+        result.computeIfAbsent(cleanId, this::getUserCampaignContext);
+      }
+    }
+    return result;
   }
 }

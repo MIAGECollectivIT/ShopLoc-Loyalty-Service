@@ -26,6 +26,7 @@ public class SalesSegmentsHttpAdapter implements SalesSegmentsGateway {
   private final ServiceTokenProvider serviceTokenProvider;
 
   @Autowired
+  @SuppressWarnings("PMD.CloseResource")
   public SalesSegmentsHttpAdapter(
       @Value("${services.sales-service.url:http://sales-service:8080}") String salesServiceUrl,
       @Autowired(required = false) ServiceTokenProvider serviceTokenProvider) {
@@ -66,7 +67,9 @@ public class SalesSegmentsHttpAdapter implements SalesSegmentsGateway {
               .body(new ParameterizedTypeReference<List<String>>() {});
       return userIds != null ? userIds : Collections.emptyList();
     } catch (RestClientException ex) {
-      log.warn("Failed to query purchase-counts from Sales Service: {}", ex.getMessage());
+      if (log.isWarnEnabled()) {
+        log.warn("Failed to query purchase-counts from Sales Service: {}", ex.getMessage());
+      }
       return Collections.emptyList();
     }
   }
