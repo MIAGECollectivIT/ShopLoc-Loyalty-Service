@@ -1,14 +1,18 @@
 package fr.miage.collectivit.loyaltyservice.application.service;
 
 import fr.miage.collectivit.loyaltyservice.domain.model.PointsTransactionType;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.MobilityBenefitDailyAggregateDto;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.StoreDailyPointsAggregateDto;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.SpringDataVfpTransitTicketRepository;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.repository.AnonymizedPointsMovementRow;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.repository.SpringDataUserPointsTransactionRepository;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.repository.SpringDataVfpParkingSessionRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,8 +32,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class InternalLoyaltyStatsService {
 
   private static final String DEFAULT_SOURCE_TYPE = "UNKNOWN";
+  private static final String BENEFIT_PARKING = "PARKING";
+  private static final String BENEFIT_TRANSIT = "TRANSIT";
+  private static final BigDecimal PARKING_UNIT_COST_EUR = new BigDecimal("2.50");
+  private static final BigDecimal TRANSIT_UNIT_COST_EUR = new BigDecimal("1.80");
 
   private final SpringDataUserPointsTransactionRepository transactionRepository;
+  private final SpringDataVfpParkingSessionRepository parkingSessionRepository;
+  private final SpringDataVfpTransitTicketRepository transitTicketRepository;
 
   @Transactional(readOnly = true)
   public List<StoreDailyPointsAggregateDto> getDailyPointsByStore(LocalDate from, LocalDate to) {
@@ -62,6 +72,46 @@ public class InternalLoyaltyStatsService {
                 .thenComparing(StoreDailyPointsAggregateDto::storeUid)
                 .thenComparing(StoreDailyPointsAggregateDto::sourceType))
         .toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<MobilityBenefitDailyAggregateDto> getMobilityBenefits(LocalDate from, LocalDate to) {
+    List<MobilityBenefitDailyAggregateDto> results = new ArrayList<>();
+    appendMobilityRows(
+        results,
+        parkingSessionRepository.countDailySessionsBetween(from, to),
+        BENEFIT_PARKING,
+        PARKING_UNIT_COST_EUR);
+    appendMobilityRows(
+        results,
+        transitTicketRepository.countDailyTicketsBetween(from, to),
+        BENEFIT_TRANSIT,
+        TRANSIT_UNIT_COST_EUR);
+    results.sort(
+        Comparator.comparing(MobilityBenefitDailyAggregateDto::metricDate)
+            .thenComparing(MobilityBenefitDailyAggregateDto::benefitType));
+    return results;
+  }
+
+  private void appendMobilityRows(
+      List<MobilityBenefitDailyAggregateDto> target,
+      List<Object[]> rows,
+      String benefitType,
+      BigDecimal unitCost) {
+    if (rows == null) {
+      return;
+    }
+    for (Object[] row : rows) {
+      if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+        continue;
+      }
+      LocalDate date = (LocalDate) row[0];
+      long count = ((Number) row[1]).longValue();
+      BigDecimal totalCost =
+          unitCost.multiply(BigDecimal.valueOf(count)).setScale(2, RoundingMode.HALF_UP);
+      target.add(
+          new MobilityBenefitDailyAggregateDto(date, benefitType, count, unitCost, totalCost));
+    }
   }
 
   private AggregationKey createAggregationKey(UUID storeUid, LocalDate date, String source) {

@@ -1,6 +1,7 @@
 package fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web;
 
 import fr.miage.collectivit.loyaltyservice.application.service.InternalLoyaltyStatsService;
+import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.MobilityBenefitDailyAggregateDto;
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.in.web.dto.StoreDailyPointsAggregateDto;
 import fr.miage.collectivit.loyaltyservice.security.RequiresRole;
 import io.swagger.v3.oas.annotations.Operation;
@@ -49,5 +50,24 @@ public class InternalLoyaltyStatsController {
     }
     return ResponseEntity.ok(
         internalLoyaltyStatsService.getDailyPointsByStore(effectiveFrom, effectiveTo));
+  }
+
+  @GetMapping("/mobility-benefits")
+  @RequiresRole({"ADMIN", "SERVICE"})
+  @Operation(
+      summary = "Récupérer les agrégats journaliers anonymisés des avantages mobilité VFP",
+      description =
+          "Retourne les volumes journaliers d'utilisation des avantages stationnement et transport "
+              + "en commun sans aucune donnée personnelle client (SLE-64).")
+  public ResponseEntity<List<MobilityBenefitDailyAggregateDto>> getMobilityBenefits(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+    LocalDate effectiveTo = to != null ? to : LocalDate.now(ZoneOffset.UTC);
+    LocalDate effectiveFrom = from != null ? from : effectiveTo.minusDays(DEFAULT_LOOKBACK_DAYS);
+    if (effectiveFrom.isAfter(effectiveTo)) {
+      return ResponseEntity.badRequest().build();
+    }
+    return ResponseEntity.ok(
+        internalLoyaltyStatsService.getMobilityBenefits(effectiveFrom, effectiveTo));
   }
 }
