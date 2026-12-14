@@ -138,14 +138,9 @@ public class StoreServiceHttpAdapter implements StoreVerificationPort {
       if (rawToken != null && !rawToken.isBlank()) {
         return Optional.of(rawToken);
       }
-      String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-      if (authHeader != null
-          && authHeader.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
-        return Optional.of(authHeader.substring(BEARER_PREFIX.length()).trim());
-      }
     }
     if (serviceTokenProvider != null) {
-      String serviceToken = serviceTokenProvider.generateAdminServiceToken();
+      String serviceToken = serviceTokenProvider.generateServiceToken();
       if (serviceToken != null && !serviceToken.isBlank()) {
         return Optional.of(serviceToken);
       }

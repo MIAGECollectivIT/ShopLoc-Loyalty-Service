@@ -2,6 +2,8 @@ package fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persisten
 
 import fr.miage.collectivit.loyaltyservice.infrastructure.adapter.out.persistence.entity.UserPointsAccountJpaEntity;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -15,6 +17,8 @@ public interface SpringDataUserPointsAccountRepository
     extends JpaRepository<UserPointsAccountJpaEntity, Long> {
 
   Optional<UserPointsAccountJpaEntity> findByUserId(String userId);
+
+  List<UserPointsAccountJpaEntity> findByUserIdIn(Collection<String> userIds);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT a FROM UserPointsAccountJpaEntity a WHERE a.userId = :userId")

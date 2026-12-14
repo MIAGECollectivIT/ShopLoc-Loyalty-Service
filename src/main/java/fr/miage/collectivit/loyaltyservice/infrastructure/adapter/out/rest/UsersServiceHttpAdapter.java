@@ -175,7 +175,7 @@ public class UsersServiceHttpAdapter implements UserVehiclesPort {
       }
     }
     if (serviceTokenProvider != null) {
-      String serviceToken = serviceTokenProvider.generateAdminServiceToken();
+      String serviceToken = serviceTokenProvider.generateServiceToken();
       if (serviceToken != null && !serviceToken.isBlank()) {
         return Optional.of(serviceToken);
       }
